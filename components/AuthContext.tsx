@@ -1,5 +1,14 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+  type User,
+} from 'firebase/auth';
 import { auth, googleProvider, isFirebaseConfigured } from '../services/firebase';
 
 interface AuthContextType {
@@ -7,6 +16,9 @@ interface AuthContextType {
   loading: boolean;
   authEnabled: boolean;
   loginWithGoogle: () => Promise<void>;
+  loginWithEmail: (email: string, password: string) => Promise<void>;
+  registerWithEmail: (username: string, email: string, password: string) => Promise<void>;
+  resetPassword: (email: string) => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -30,12 +42,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return unsubscribe;
   }, []);
 
-  const loginWithGoogle = async () => {
+  const requireAuth = () => {
     if (!auth || !isFirebaseConfigured) {
-      throw new Error('Firebase authentication is not configured. Add the Vite Firebase environment variables to enable Google sign-in.');
+      throw new Error('Sign-in is not configured for this environment. Add the VITE_FIREBASE_* variables to enable it.');
     }
+    return auth;
+  };
 
-    await signInWithPopup(auth, googleProvider);
+  const loginWithGoogle = async () => {
+    await signInWithPopup(requireAuth(), googleProvider);
+  };
+
+  const loginWithEmail = async (email: string, password: string) => {
+    await signInWithEmailAndPassword(requireAuth(), email, password);
+  };
+
+  const registerWithEmail = async (username: string, email: string, password: string) => {
+    const credential = await createUserWithEmailAndPassword(requireAuth(), email, password);
+    if (username.trim()) {
+      await updateProfile(credential.user, { displayName: username.trim() });
+      // onAuthStateChanged fired before the profile update; publish the new name.
+      setUser(Object.assign(Object.create(Object.getPrototypeOf(credential.user)), credential.user));
+    }
+  };
+
+  const resetPassword = async (email: string) => {
+    await sendPasswordResetEmail(requireAuth(), email);
   };
 
   const logout = async () => {
@@ -54,6 +86,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         loading,
         authEnabled: isFirebaseConfigured,
         loginWithGoogle,
+        loginWithEmail,
+        registerWithEmail,
+        resetPassword,
         logout,
       }}
     >

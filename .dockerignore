@@ -8,3 +8,4 @@ backend/target
 backend/mvnw
 backend/mvnw.cmd
 .DS_Store
+gcloud_auth.txt

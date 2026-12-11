@@ -26,6 +26,20 @@ export interface Problem {
   topic?: string;
   initialCode?: string;
   testHarness?: string;
+  examples?: string[];
+}
+
+/** A real-time arena match handed from the lobby to the battle screen. */
+export interface ArenaMatch {
+  sessionId: string;
+  playerId: string;
+  problemTitle: string;
+  problemDescription: string;
+  difficulty: string;
+  starterCode?: string;
+  examples: string[];
+  remainingSeconds: number;
+  opponent: { playerId: string; username: string; rating: number };
 }
 
 export interface ChatMessage {

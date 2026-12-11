@@ -1,9 +1,9 @@
 import path from 'path';
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 
-export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, '.', '');
+export default defineConfig(() => {
   return {
     server: {
       port: 3000,
@@ -22,7 +22,7 @@ export default defineConfig(({ mode }) => {
         }
       }
     },
-    plugins: [react()],
+    plugins: [react(), tailwindcss()],
     build: {
       chunkSizeWarningLimit: 900,
       rollupOptions: {
@@ -40,10 +40,6 @@ export default defineConfig(({ mode }) => {
               return 'blazeface';
             }
 
-            if (id.includes('face-api.js')) {
-              return 'face-api';
-            }
-
             if (id.includes('@tensorflow')) {
               return 'tensorflow';
             }
@@ -54,10 +50,6 @@ export default defineConfig(({ mode }) => {
 
             if (id.includes('recharts') || id.includes('d3-')) {
               return 'charts';
-            }
-
-            if (id.includes('react-simple-code-editor') || id.includes('prismjs')) {
-              return 'code-tools';
             }
 
             if (id.includes('@stomp/stompjs') || id.includes('sockjs-client')) {
@@ -80,10 +72,6 @@ export default defineConfig(({ mode }) => {
           },
         },
       },
-    },
-    define: {
-      'process.env.API_KEY': JSON.stringify(env.GEMINI_API_KEY),
-      'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY)
     },
     resolve: {
       alias: {

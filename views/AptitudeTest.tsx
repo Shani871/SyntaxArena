@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { BrainCircuit, CheckCircle, XCircle, ChevronRight, RefreshCw, Award, Server, Cpu, Calculator, PieChart, Activity, Loader } from 'lucide-react';
-import { apiService } from '../services/apiService';
-import { useAuth } from '../components/AuthContext';
+import { apiService, getErrorMessage } from '../services/apiService';
 
 interface Question {
     id: number;
@@ -43,7 +42,7 @@ const TOPICS: Topic[] = [
 ];
 
 export const AptitudeTest: React.FC = () => {
-    const { user } = useAuth();
+    const [loadError, setLoadError] = useState<string | null>(null);
     const [view, setView] = useState<'TOPICS' | 'QUIZ' | 'RESULT' | 'LOADING'>('TOPICS');
     const [activeTopic, setActiveTopic] = useState<Topic | null>(null);
     const [questions, setQuestions] = useState<Question[]>([]);
@@ -57,23 +56,19 @@ export const AptitudeTest: React.FC = () => {
         setUserAnswers({});
         setScore(0);
         setView('LOADING');
+        setLoadError(null);
 
         try {
-            // Get ID token for authenticated request
-            const token = await user?.getIdToken();
-
-            // Fetch AI-generated questions (5 for better variety)
-            const result = await apiService.generateAptitudeQuestions(topic.id, 5, token);
-            if (result && result.questions && result.questions.length > 0) {
+            const result = await apiService.generateAptitudeQuestions(topic.id, 5);
+            if (result?.questions?.length) {
                 setQuestions(result.questions);
                 setView('QUIZ');
             } else {
-                console.error('Failed to load questions: Empty result');
-                alert('Failed to generate questions. Please try again.');
+                setLoadError('No questions were generated. Please try again.');
                 setView('TOPICS');
             }
         } catch (error) {
-            console.error('Error starting quiz:', error);
+            setLoadError(getErrorMessage(error, 'Could not generate questions. Please try again.'));
             setView('TOPICS');
         }
     };
@@ -118,37 +113,43 @@ export const AptitudeTest: React.FC = () => {
     // ------------------------------------------------------------------
     if (view === 'TOPICS') {
         return (
-            <div className="h-full w-full flex flex-col bg-[#1e1e1e] overflow-hidden font-mono">
+            <div className="h-full w-full flex flex-col bg-slate-900 overflow-hidden">
                 <div className="flex-1 overflow-y-auto p-4 md:p-8">
                     <div className="w-full max-w-5xl mx-auto flex flex-col min-h-full">
                         <div className="mb-12 text-center">
                             <h1 className="text-3xl font-bold text-white mb-3 tracking-tight flex items-center justify-center gap-3">
                                 <BrainCircuit className="text-cyber-purple" size={32} /> Aptitude Assessment
                             </h1>
-                            <p className="text-[#858585] max-w-xl mx-auto text-sm leading-relaxed">
+                            <p className="text-slate-400 max-w-xl mx-auto text-sm leading-relaxed">
                                 Sharpen your cognitive skills. Select a domain to test your knowledge with topic-wise multiple choice questions.
                             </p>
                         </div>
+
+                        {loadError && (
+                            <div role="alert" className="mb-6 rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+                                {loadError}
+                            </div>
+                        )}
 
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
                             {TOPICS.map(topic => (
                                 <div
                                     key={topic.id}
                                     onClick={() => startQuiz(topic)}
-                                    className="bg-[#252526] border border-[#333] rounded-xl p-6 hover:border-cyber-blue hover:-translate-y-1 transition-all cursor-pointer group relative overflow-hidden shadow-lg flex flex-col h-full"
+                                    className="bg-slate-800/50 border border-slate-800 rounded-xl p-6 hover:border-cyber-blue hover:-translate-y-1 transition-all cursor-pointer group relative overflow-hidden shadow-lg flex flex-col h-full"
                                 >
-                                    <div className={`w-14 h-14 rounded-xl bg-[#1e1e1e] border border-[#333] flex items-center justify-center mb-6 ${topic.color} group-hover:scale-110 transition-transform shadow-inner`}>
+                                    <div className={`w-14 h-14 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-center mb-6 ${topic.color} group-hover:scale-110 transition-transform shadow-inner`}>
                                         {topic.icon}
                                     </div>
 
                                     <h3 className="text-xl font-bold text-white mb-2">{topic.name}</h3>
-                                    <p className="text-[#858585] text-sm mb-8 leading-relaxed flex-1">
+                                    <p className="text-slate-400 text-sm mb-8 leading-relaxed flex-1">
                                         {topic.description}
                                     </p>
 
-                                    <div className="flex items-center justify-between pt-5 border-t border-[#333] mt-auto">
-                                        <span className="text-xs text-[#666] font-bold uppercase tracking-wider">AI Generated</span>
-                                        <div className="flex items-center text-xs text-white font-bold bg-[#333] px-4 py-2 rounded-full group-hover:bg-cyber-blue transition-colors">
+                                    <div className="flex items-center justify-between pt-5 border-t border-slate-800 mt-auto">
+                                        <span className="text-xs text-slate-500 font-bold uppercase tracking-wider">AI Generated</span>
+                                        <div className="flex items-center text-xs text-white font-bold bg-slate-800 px-4 py-2 rounded-full group-hover:bg-cyber-blue transition-colors">
                                             Start <ChevronRight size={14} className="ml-1" />
                                         </div>
                                     </div>
@@ -166,12 +167,12 @@ export const AptitudeTest: React.FC = () => {
     // ------------------------------------------------------------------
     if (view === 'LOADING') {
         return (
-            <div className="h-full w-full flex flex-col bg-[#1e1e1e] overflow-hidden font-mono">
+            <div className="h-full w-full flex flex-col bg-slate-900 overflow-hidden">
                 <div className="flex-1 flex items-center justify-center">
                     <div className="text-center">
                         <Loader className="w-16 h-16 text-cyber-blue animate-spin mx-auto mb-4" />
                         <h2 className="text-xl font-bold text-white">Generating Questions...</h2>
-                        <p className="text-[#858585] text-sm mt-2">AI is creating unique questions for you</p>
+                        <p className="text-slate-400 text-sm mt-2">AI is creating unique questions for you</p>
                     </div>
                 </div>
             </div>
@@ -187,43 +188,43 @@ export const AptitudeTest: React.FC = () => {
         const hasAnswered = userAnswers[currentQuestionIndex] !== undefined;
 
         return (
-            <div className="h-full w-full bg-[#1e1e1e] flex flex-col font-mono overflow-hidden">
+            <div className="h-full w-full bg-slate-900 flex flex-col overflow-hidden">
                 <div className="flex-1 overflow-y-auto p-6 flex items-center justify-center">
                     <div className="w-full max-w-3xl animate-fade-in flex flex-col">
                         {/* Header */}
-                        <div className="flex justify-between items-end mb-8 border-b border-[#333] pb-6">
+                        <div className="flex justify-between items-end mb-8 border-b border-slate-800 pb-6">
                             <div className="flex items-center gap-5">
-                                <div className={`p-3.5 rounded-2xl bg-[#252526] border border-[#333] shadow-xl ${activeTopic.color} transition-transform hover:scale-105`}>
+                                <div className={`p-3.5 rounded-2xl bg-slate-800/50 border border-slate-800 shadow-xl ${activeTopic.color} transition-transform hover:scale-105`}>
                                     {activeTopic.icon}
                                 </div>
                                 <div>
-                                    <div className="text-[#666] text-[10px] uppercase font-bold tracking-[0.2em] mb-1.5">Assessment Mode</div>
+                                    <div className="text-slate-500 text-[10px] uppercase font-bold tracking-wider mb-1.5">Assessment Mode</div>
                                     <h2 className="text-2xl text-white font-bold leading-none tracking-tight">{activeTopic.name}</h2>
                                 </div>
                             </div>
                             <div className="text-right">
                                 <div className="flex flex-col items-end">
-                                    <div className="text-xs font-bold text-[#858585] uppercase tracking-wider mb-1">Question</div>
+                                    <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">Question</div>
                                     <div className="flex items-baseline gap-1">
                                         <div className="text-3xl font-bold text-white">{String(currentQuestionIndex + 1).padStart(2, '0')}</div>
-                                        <span className="text-lg text-[#555] font-bold">/ {String(questions.length).padStart(2, '0')}</span>
+                                        <span className="text-lg text-slate-500 font-bold">/ {String(questions.length).padStart(2, '0')}</span>
                                     </div>
                                 </div>
                             </div>
                         </div>
 
                         {/* Progress Bar */}
-                        <div className="w-full h-1.5 bg-[#252526] rounded-full mb-10 overflow-hidden relative">
+                        <div className="w-full h-1.5 bg-slate-800/50 rounded-full mb-10 overflow-hidden relative">
                             <div
-                                className="absolute top-0 left-0 h-full bg-gradient-to-r from-cyber-blue to-purple-500 rounded-full transition-all duration-500 ease-out shadow-[0_0_15px_rgba(59,130,246,0.6)]"
+                                className="absolute top-0 left-0 h-full bg-gradient-to-r from-cyber-blue to-purple-500 rounded-full transition-all duration-500 ease-out"
                                 style={{ width: `${progress}%` }}
                             ></div>
                         </div>
 
                         {/* Question Card */}
-                        <div key={currentQuestionIndex} className="bg-[#252526] border border-[#333] rounded-2xl p-8 md:p-10 shadow-2xl animate-slide-up relative overflow-hidden">
+                        <div key={currentQuestionIndex} className="bg-slate-800/50 border border-slate-800 rounded-2xl p-8 md:p-10 shadow-2xl animate-slide-up relative overflow-hidden">
                             {/* Background Decoration */}
-                            <div className="absolute -top-10 -right-10 w-40 h-40 bg-white/5 rounded-full blur-3xl pointer-events-none"></div>
+                            
 
                             <h2 className="text-xl md:text-2xl font-bold text-white mb-10 leading-relaxed relative z-10">
                                 {question.text}
@@ -237,14 +238,14 @@ export const AptitudeTest: React.FC = () => {
                                             key={idx}
                                             onClick={() => handleAnswer(idx)}
                                             className={`group relative w-full text-left p-5 rounded-xl border-2 transition-all duration-300 flex items-center justify-between overflow-hidden ${isSelected
-                                                ? 'bg-cyber-blue/10 border-cyber-blue shadow-[0_0_25px_rgba(59,130,246,0.15)] translate-x-1'
-                                                : 'bg-[#1e1e1e] border-[#333] text-[#aaa] hover:border-[#555] hover:bg-[#2a2a2a] hover:text-white'
+                                                ? 'bg-cyber-blue/10 border-cyber-blue translate-x-1'
+                                                : 'bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-700 hover:bg-slate-800/50 hover:text-white'
                                                 }`}
                                         >
                                             <div className="flex items-center gap-5">
                                                 <div className={`w-8 h-8 rounded-lg flex items-center justify-center text-xs font-bold transition-all duration-300 shadow-inner ${isSelected
                                                     ? 'bg-cyber-blue text-white shadow-lg scale-110'
-                                                    : 'bg-[#252526] text-[#666] border border-[#333] group-hover:border-[#555] group-hover:text-[#999]'
+                                                    : 'bg-slate-800/50 text-slate-500 border border-slate-800 group-hover:border-slate-700 group-hover:text-slate-400'
                                                     }`}>
                                                     {String.fromCharCode(65 + idx)}
                                                 </div>
@@ -256,7 +257,7 @@ export const AptitudeTest: React.FC = () => {
                                             {/* Animated Checkmark */}
                                             <div className={`w-6 h-6 rounded-full border-2 flex items-center justify-center transition-all duration-300 ${isSelected
                                                 ? 'border-cyber-blue bg-cyber-blue text-white scale-100 opacity-100 rotate-0'
-                                                : 'border-[#444] bg-transparent scale-50 opacity-0 -rotate-90'
+                                                : 'border-slate-700 bg-transparent scale-50 opacity-0 -rotate-90'
                                                 }`}>
                                                 <CheckCircle size={14} fill="currentColor" className="text-white" />
                                             </div>
@@ -273,11 +274,11 @@ export const AptitudeTest: React.FC = () => {
                                 disabled={!hasAnswered}
                                 className={`px-10 py-4 rounded-xl font-bold text-sm tracking-wide flex items-center gap-3 transition-all duration-300 ${hasAnswered
                                     ? 'bg-gradient-to-r from-cyber-blue to-blue-600 text-white shadow-[0_10px_20px_-5px_rgba(59,130,246,0.4)] hover:shadow-[0_15px_30px_-5px_rgba(59,130,246,0.6)] hover:-translate-y-1'
-                                    : 'bg-[#252526] text-[#555] border border-[#333] cursor-not-allowed'
+                                    : 'bg-slate-800/50 text-slate-500 border border-slate-800 cursor-not-allowed'
                                     }`}
                             >
                                 <span>{currentQuestionIndex === questions.length - 1 ? 'COMPLETE TEST' : 'NEXT QUESTION'}</span>
-                                <ChevronRight size={18} className={hasAnswered ? "animate-pulse" : ""} />
+                                <ChevronRight size={18}  />
                             </button>
                         </div>
                     </div>
@@ -293,12 +294,12 @@ export const AptitudeTest: React.FC = () => {
         const percentage = Math.round((score / questions.length) * 100);
 
         let message = "Keep Practicing!";
-        let icon = <RefreshCw size={48} className="text-[#858585]" />;
-        let color = "text-[#858585]";
+        let icon = <RefreshCw size={48} className="text-slate-400" />;
+        let color = "text-slate-400";
 
         if (percentage >= 80) {
             message = "Outstanding!";
-            icon = <Award size={64} className="text-yellow-500 animate-bounce" />;
+            icon = <Award size={64} className="text-yellow-500" />;
             color = "text-yellow-500";
         } else if (percentage >= 50) {
             message = "Good Job!";
@@ -307,24 +308,24 @@ export const AptitudeTest: React.FC = () => {
         }
 
         return (
-            <div className="h-full w-full bg-[#1e1e1e] flex flex-col items-center justify-center p-6 font-mono text-center overflow-y-auto">
-                <div className="max-w-lg w-full bg-[#252526] border border-[#333] rounded-xl p-10 shadow-2xl animate-scale-in">
+            <div className="h-full w-full bg-slate-900 flex flex-col items-center justify-center p-6 text-center overflow-y-auto">
+                <div className="max-w-lg w-full bg-slate-800/50 border border-slate-800 rounded-xl p-10 shadow-2xl animate-scale-in">
                     <div className="flex justify-center mb-6">
                         {icon}
                     </div>
 
                     <h2 className={`text-3xl font-bold mb-2 ${color}`}>{message}</h2>
-                    <p className="text-[#858585] mb-8">You have completed the <span className="text-white font-bold">{activeTopic.name}</span> assessment.</p>
+                    <p className="text-slate-400 mb-8">You have completed the <span className="text-white font-bold">{activeTopic.name}</span> assessment.</p>
 
                     <div className="flex justify-center gap-8 mb-10">
                         <div className="text-center">
-                            <div className="text-3xl font-bold text-white">{score} <span className="text-lg text-[#555]">/ {questions.length}</span></div>
-                            <div className="text-[10px] text-[#858585] uppercase tracking-wider font-bold">Score</div>
+                            <div className="text-3xl font-bold text-white">{score} <span className="text-lg text-slate-500">/ {questions.length}</span></div>
+                            <div className="text-[10px] text-slate-400 uppercase tracking-wider font-bold">Score</div>
                         </div>
-                        <div className="w-px bg-[#333]"></div>
+                        <div className="w-px bg-slate-800"></div>
                         <div className="text-center">
                             <div className={`text-3xl font-bold ${color}`}>{percentage}%</div>
-                            <div className="text-[10px] text-[#858585] uppercase tracking-wider font-bold">Accuracy</div>
+                            <div className="text-[10px] text-slate-400 uppercase tracking-wider font-bold">Accuracy</div>
                         </div>
                     </div>
 
@@ -337,7 +338,7 @@ export const AptitudeTest: React.FC = () => {
                         </button>
                         <button
                             onClick={() => startQuiz(activeTopic)}
-                            className="w-full py-3 bg-[#1e1e1e] hover:bg-[#333] border border-[#333] text-[#ccc] font-bold rounded transition-colors"
+                            className="w-full py-3 bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 font-bold rounded transition-colors"
                         >
                             Retry This Quiz
                         </button>

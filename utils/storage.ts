@@ -4,6 +4,7 @@ export const storageKeys = {
   scheduledBattles: 'scheduled_battles',
   documents: 'syntaxarena_docs',
   settings: 'syntaxarena_settings',
+  dashboardTodos: 'syntaxarena_dashboard_todos',
 } as const;
 
 const isBrowser = () => typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';

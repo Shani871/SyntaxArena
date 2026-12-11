@@ -1,9 +1,20 @@
 package com.syntaxarena.backend.model;
 
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+
 public class AptitudeRequest {
+    @NotBlank(message = "topic is required")
+    @Size(max = 100)
     private String topic;
+    @Min(1)
+    @Max(10)
     private int numberOfQuestions = 3;
+    @Size(max = 20)
     private String difficulty = "medium"; // easy, medium, hard
+    @Size(max = 30)
     private String category = "mixed"; // logic, numerical, analytical, mixed
 
     public AptitudeRequest() {

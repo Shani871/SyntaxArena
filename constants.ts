@@ -5,19 +5,22 @@ export const SAMPLE_PROBLEMS: Problem[] = [
     id: "p1",
     title: "Two Sum",
     difficulty: "Easy",
-    baseDescription: "Given an array of integers nums and an integer target, return indices of the two numbers such that they add up to target."
+    baseDescription: "Given an array of integers nums and an integer target, return indices of the two numbers such that they add up to target.",
+    examples: ["Input: nums = [2,7,11,15], target = 9 -> Output: [0,1]"]
   },
   {
     id: "p2",
     title: "Merge Intervals",
     difficulty: "Medium",
-    baseDescription: "Given an array of intervals where intervals[i] = [start, end], merge all overlapping intervals."
+    baseDescription: "Given an array of intervals where intervals[i] = [start, end], merge all overlapping intervals.",
+    examples: ["Input: intervals = [[1,3],[2,6],[8,10]] -> Output: [[1,6],[8,10]]"]
   },
   {
     id: "p3",
     title: "Trapping Rain Water",
     difficulty: "Hard",
-    baseDescription: "Given n non-negative integers representing an elevation map where the width of each bar is 1, compute how much water it can trap after raining."
+    baseDescription: "Given n non-negative integers representing an elevation map where the width of each bar is 1, compute how much water it can trap after raining.",
+    examples: ["Input: height = [0,1,0,2,1,0,1,3,2,1,2,1] -> Output: 6"]
   }
 ];
 

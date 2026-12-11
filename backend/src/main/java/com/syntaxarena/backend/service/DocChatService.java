@@ -1,113 +1,57 @@
 package com.syntaxarena.backend.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.syntaxarena.backend.model.DocChatRequest;
 import com.syntaxarena.backend.model.DocChatResponse;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.beans.factory.annotation.Value;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.HashMap;
 import java.util.regex.Pattern;
 
 @Service
 public class DocChatService {
 
-    @Value("${NVIDIA_API_KEY}")
-    private String apiKey;
+    private static final Logger log = LoggerFactory.getLogger(DocChatService.class);
 
-    private final HttpClient httpClient = HttpClient.newBuilder()
-            .version(HttpClient.Version.HTTP_2)
-            .connectTimeout(Duration.ofSeconds(30))
-            .build();
-
-    private final ObjectMapper objectMapper = new ObjectMapper();
-
-    // Patterns to detect document creation intent
+    // Detects requests such as "create a document about ..."
     private static final Pattern CREATE_DOC_PATTERN = Pattern.compile(
-            "(?i)(create|make|generate|write|build|draft)\\s+(a\\s+)?(new\\s+)?(document|doc|documentation|guide|tutorial|article)\\s+(about|on|for|regarding)?",
+            "(create|make|generate|write|build|draft)\\s+(a\\s+)?(new\\s+)?(document|doc|documentation|guide|tutorial|article)\\b",
             Pattern.CASE_INSENSITIVE);
 
+    private final AiChatClient aiChatClient;
+
+    public DocChatService(AiChatClient aiChatClient) {
+        this.aiChatClient = aiChatClient;
+    }
+
     public DocChatResponse chat(DocChatRequest request) {
-        // Check if this is a document creation request
         boolean isCreateDocRequest = CREATE_DOC_PATTERN.matcher(request.getMessage()).find();
 
-        try {
-            String url = "https://integrate.api.nvidia.com/v1/chat/completions";
+        List<Map<String, Object>> messages = new ArrayList<>();
+        messages.add(AiChatClient.message("system",
+                isCreateDocRequest ? buildDocCreationPrompt(request.getMessage()) : buildQAPrompt(request.getDocumentContent())));
 
-            String systemMessage;
-            if (isCreateDocRequest) {
-                systemMessage = buildDocCreationPrompt(request.getMessage());
-            } else {
-                systemMessage = buildQAPrompt(request.getDocumentContent());
-            }
-
-            // Build messages array
-            List<Map<String, Object>> messages = new ArrayList<>();
-
-            // Add system message
-            Map<String, Object> sysMsg = new HashMap<>();
-            sysMsg.put("role", "system");
-            sysMsg.put("content", systemMessage);
-            messages.add(sysMsg);
-
-            // Add chat history (only for Q&A, not for creation)
-            if (!isCreateDocRequest && request.getHistory() != null) {
-                for (DocChatRequest.ChatHistoryItem item : request.getHistory()) {
-                    Map<String, Object> msg = new HashMap<>();
-                    String role = item.getRole().equals("model") ? "assistant" : item.getRole();
-                    msg.put("role", role);
-                    msg.put("content", item.getText());
-                    messages.add(msg);
+        // Chat history only matters for Q&A, not for document creation.
+        if (!isCreateDocRequest && request.getHistory() != null) {
+            for (DocChatRequest.ChatHistoryItem item : request.getHistory()) {
+                if (item == null || item.getRole() == null || item.getText() == null || item.getText().isBlank()) {
+                    continue;
                 }
+                messages.add(AiChatClient.message(ChatRoles.normalize(item.getRole()), item.getText()));
             }
-
-            // Add current user message
-            Map<String, Object> userMsg = new HashMap<>();
-            userMsg.put("role", "user");
-            userMsg.put("content", request.getMessage());
-            messages.add(userMsg);
-
-            // Build payload
-            Map<String, Object> payload = new HashMap<>();
-            payload.put("model", "nvidia/nemotron-3-nano-30b-a3b");
-            payload.put("temperature", isCreateDocRequest ? 0.8 : 0.7);
-            payload.put("top_p", 1);
-            payload.put("max_tokens", isCreateDocRequest ? 4096 : 2048);
-            payload.put("stream", false);
-            payload.put("messages", messages);
-
-            String requestBody = objectMapper.writeValueAsString(payload);
-
-            HttpRequest httpRequest = HttpRequest.newBuilder()
-                    .uri(URI.create(url))
-                    .header("Content-Type", "application/json")
-                    .header("Authorization", "Bearer " + apiKey)
-                    .POST(HttpRequest.BodyPublishers.ofString(requestBody))
-                    .build();
-
-            HttpResponse<String> response = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString());
-
-            if (response.statusCode() == 200) {
-                return parseResponse(response.body(), isCreateDocRequest);
-            } else {
-                System.out.println("NVIDIA API Error: " + response.body());
-                return new DocChatResponse("Error communicating with the assistant. Please try again.");
-            }
-
-        } catch (Exception e) {
-            System.out.println("Exception: " + e.getMessage());
-            e.printStackTrace();
-            return new DocChatResponse("Error: " + e.getMessage());
         }
+        messages.add(AiChatClient.message("user", request.getMessage()));
+
+        AiChatClient.Options options = isCreateDocRequest
+                ? AiChatClient.Options.of(0.8, 4096)
+                : AiChatClient.Options.of(0.7, 2048);
+        String content = aiChatClient.complete(messages, options);
+
+        return isCreateDocRequest ? parseDocCreationResponse(content) : new DocChatResponse(content);
     }
 
     private String buildDocCreationPrompt(String userRequest) {
@@ -159,56 +103,20 @@ public class DocChatService {
                 documentContent != null ? documentContent : "");
     }
 
-    private DocChatResponse parseResponse(String jsonResponse, boolean isCreateDocRequest) {
-        try {
-            JsonNode root = objectMapper.readTree(jsonResponse);
-            String text = root.path("choices").get(0)
-                    .path("message").path("content").asText();
-
-            if (isCreateDocRequest) {
-                // Try to parse as JSON for document creation
-                return parseDocCreationResponse(text);
-            } else {
-                return new DocChatResponse(text);
-            }
-        } catch (Exception e) {
-            System.out.println("Parse error: " + e.getMessage());
-            return new DocChatResponse("Could not parse response.");
-        }
-    }
-
     private DocChatResponse parseDocCreationResponse(String text) {
         try {
-            // Clean markdown if present
-            String cleanedText = text.trim();
-            if (cleanedText.startsWith("```json")) {
-                cleanedText = cleanedText.substring(7);
-            } else if (cleanedText.startsWith("```")) {
-                cleanedText = cleanedText.substring(3);
-            }
-            if (cleanedText.endsWith("```")) {
-                cleanedText = cleanedText.substring(0, cleanedText.length() - 3);
-            }
-            cleanedText = cleanedText.trim();
-
-            JsonNode docNode = objectMapper.readTree(cleanedText);
-
+            JsonNode docNode = aiChatClient.readJson(text, '{');
             String title = docNode.path("title").asText("Untitled Document");
             String category = docNode.path("category").asText("Uncategorized");
             String content = docNode.path("content").asText("");
-
-            // Return with CREATE_DOC action
+            if (content.isBlank()) {
+                throw new AiServiceException("Generated document was empty.");
+            }
+            return new DocChatResponse("Document \"" + title + "\" created successfully!", "CREATE_DOC", title, category, content);
+        } catch (AiServiceException e) {
+            log.info("Could not parse generated document: {}", e.getMessage());
             return new DocChatResponse(
-                    "Document \"" + title + "\" created successfully!",
-                    "CREATE_DOC",
-                    title,
-                    category,
-                    content);
-        } catch (Exception e) {
-            System.out.println("Doc creation parse error: " + e.getMessage());
-            // Fallback: return the text as a regular response
-            return new DocChatResponse(
-                    "I generated the content but couldn't format it properly. Here's what I created:\n\n" + text);
+                    "I generated the content but couldn't format it as a document. Here's what I created:\n\n" + text);
         }
     }
 }

@@ -1,157 +1,160 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { Send, X, Minimize2, Maximize2, ThumbsUp, ThumbsDown, Copy, RefreshCw, Upload, Sparkles, Check, Orbit, Bot, User as UserIcon, Loader2, GripHorizontal, MessageSquare } from 'lucide-react';
-import { chatWithBlackhole } from '../services/geminiService';
-import { ChatMessage } from '../types';
-import { useAuth } from './AuthContext';
+import React, { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { Bot, Check, Copy, Loader2, Maximize2, Minimize2, Send, ThumbsDown, ThumbsUp, User as UserIcon, X } from 'lucide-react';
+import { apiService, getErrorMessage } from '../services/apiService';
+import { ChatMessage } from '../types';
 
 interface BlackholeProps {
     onClose: () => void;
 }
 
+const PANEL_WIDTH = 400;
+const PANEL_HEIGHT = 600;
+const MARGIN = 24;
+
+const clampPosition = (x: number, y: number) => ({
+    x: Math.min(Math.max(MARGIN, x), Math.max(MARGIN, window.innerWidth - PANEL_WIDTH - MARGIN)),
+    y: Math.min(Math.max(MARGIN, y), Math.max(MARGIN, window.innerHeight - PANEL_HEIGHT - MARGIN)),
+});
+
+const isDesktop = () => window.matchMedia('(min-width: 768px)').matches;
+
 export const Blackhole: React.FC<BlackholeProps> = ({ onClose }) => {
-    const { user } = useAuth();
     const [messages, setMessages] = useState<ChatMessage[]>([
         {
             role: 'model',
-            text: 'Welcome to **Blackhole AI** 🌌\n\nI\'m your coding assistant powered by advanced AI. I can help you with:\n\n• Debugging code\n• Explaining concepts\n• Algorithm suggestions\n• Best practices\n\nHow can I assist you today?'
-        }
+            text: "Hi, I'm **Blackhole**, your coding assistant. I can help with:\n\n- Debugging code\n- Explaining concepts\n- Algorithm suggestions\n- Best practices\n\nWhat are you working on?",
+        },
     ]);
     const [input, setInput] = useState('');
     const [isLoading, setIsLoading] = useState(false);
     const [isMinimized, setIsMinimized] = useState(false);
     const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
+    const [desktop, setDesktop] = useState(isDesktop);
+    const [position, setPosition] = useState(() =>
+        clampPosition(window.innerWidth - PANEL_WIDTH - MARGIN, window.innerHeight - PANEL_HEIGHT - MARGIN),
+    );
+    const [isDragging, setIsDragging] = useState(false);
+    const dragOffset = useRef({ x: 0, y: 0 });
     const chatEndRef = useRef<HTMLDivElement>(null);
 
-    // Dragging State
-    const [position, setPosition] = useState<{ x: number, y: number } | null>(null);
-    const [isDragging, setIsDragging] = useState(false);
-    const dragStartRef = useRef<{ x: number, y: number }>({ x: 0, y: 0 });
-    const windowRef = useRef<HTMLDivElement>(null);
-
-    // Initialize position to bottom-right
     useEffect(() => {
-        if (window.innerWidth) {
-            setPosition({
-                x: window.innerWidth - 420, // 400px width + 20px margin
-                y: window.innerHeight - 620 // 600px height + 20px margin
-            });
-        }
+        chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, [messages, isLoading]);
+
+    // Keep the panel on screen when the window is resized.
+    useEffect(() => {
+        const onResize = () => {
+            setDesktop(isDesktop());
+            setPosition((current) => clampPosition(current.x, current.y));
+        };
+        window.addEventListener('resize', onResize);
+        return () => window.removeEventListener('resize', onResize);
     }, []);
 
-    // Auto-scroll to bottom
     useEffect(() => {
-        chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }, [messages]);
+        if (!isDragging) return undefined;
 
-    const handleMouseDown = (e: React.MouseEvent) => {
-        if (position) {
-            setIsDragging(true);
-            dragStartRef.current = {
-                x: e.clientX - position.x,
-                y: e.clientY - position.y
-            };
-        }
-    };
+        const onMove = (event: MouseEvent) =>
+            setPosition(clampPosition(event.clientX - dragOffset.current.x, event.clientY - dragOffset.current.y));
+        const onUp = () => setIsDragging(false);
 
-    useEffect(() => {
-        const handleMouseMove = (e: MouseEvent) => {
-            if (isDragging) {
-                setPosition({
-                    x: e.clientX - dragStartRef.current.x,
-                    y: e.clientY - dragStartRef.current.y
-                });
-            }
-        };
-
-        const handleMouseUp = () => {
-            setIsDragging(false);
-        };
-
-        if (isDragging) {
-            document.addEventListener('mousemove', handleMouseMove);
-            document.addEventListener('mouseup', handleMouseUp);
-        }
-
+        document.addEventListener('mousemove', onMove);
+        document.addEventListener('mouseup', onUp);
         return () => {
-            document.removeEventListener('mousemove', handleMouseMove);
-            document.removeEventListener('mouseup', handleMouseUp);
+            document.removeEventListener('mousemove', onMove);
+            document.removeEventListener('mouseup', onUp);
         };
     }, [isDragging]);
 
-    const handleSendMessage = async () => {
-        if (!input.trim() || isLoading) return;
+    useEffect(() => {
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') onClose();
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [onClose]);
 
-        const userMsg: ChatMessage = { role: 'user', text: input };
-        setMessages(prev => [...prev, userMsg]);
+    const startDrag = (event: React.MouseEvent) => {
+        if (!desktop) return;
+        setIsDragging(true);
+        dragOffset.current = { x: event.clientX - position.x, y: event.clientY - position.y };
+    };
+
+    const handleSendMessage = async () => {
+        const text = input.trim();
+        if (!text || isLoading) return;
+
+        const history = messages;
+        setMessages((prev) => [...prev, { role: 'user', text }]);
         setInput('');
         setIsLoading(true);
 
-        const token = await user?.getIdToken();
-        const responseText = await chatWithBlackhole(messages, input, token);
-
-        setMessages(prev => [...prev, { role: 'model', text: responseText }]);
-        setIsLoading(false);
+        try {
+            const reply = await apiService.chatWithBlackhole(history, text);
+            setMessages((prev) => [...prev, { role: 'model', text: reply }]);
+        } catch (error) {
+            setMessages((prev) => [...prev, { role: 'model', text: `**Couldn't get a response.** ${getErrorMessage(error)}` }]);
+        } finally {
+            setIsLoading(false);
+        }
     };
 
     const handleFeedback = (index: number, type: 'like' | 'dislike') => {
-        setMessages(prev => prev.map((msg, i) =>
-            i === index ? { ...msg, feedback: msg.feedback === type ? undefined : type } : msg
-        ));
+        setMessages((prev) =>
+            prev.map((msg, i) => (i === index ? { ...msg, feedback: msg.feedback === type ? undefined : type } : msg)),
+        );
     };
 
-    const handleCopy = (text: string, index: number) => {
-        navigator.clipboard.writeText(text);
-        setCopiedIndex(index);
-        setTimeout(() => setCopiedIndex(null), 2000);
+    const handleCopy = async (text: string, index: number) => {
+        try {
+            await navigator.clipboard.writeText(text);
+            setCopiedIndex(index);
+            window.setTimeout(() => setCopiedIndex(null), 2000);
+        } catch {
+            // Clipboard access can be blocked by the browser; nothing else to do.
+        }
     };
 
-
-
-    if (!position) return null;
+    const panelStyle: React.CSSProperties | undefined = desktop ? { left: position.x, top: position.y } : undefined;
 
     return (
         <div
-            ref={windowRef}
-            className={`fixed bg-gradient-to-br from-[#0f0f10] via-[#1a1a2e] to-[#0f0f10] backdrop-blur-xl border border-purple-500/30 rounded-2xl shadow-[0_0_80px_rgba(139,92,246,0.4)] z-50 flex flex-col overflow-hidden transition-all duration-500 ease-out ${isMinimized ? 'w-[300px] h-[60px]' : 'w-[400px] h-[600px]'
-                }`}
-            style={{ left: position.x, top: position.y }}
+            role="dialog"
+            aria-label="Blackhole AI assistant"
+            style={panelStyle}
+            className={`fixed z-50 flex flex-col overflow-hidden border border-white/10 bg-slate-900 shadow-2xl animate-scale-in ${
+                desktop ? 'rounded-2xl' : 'inset-x-2 bottom-2 rounded-2xl'
+            } ${isMinimized ? 'h-14 md:w-[300px]' : desktop ? 'h-[600px] w-[400px]' : 'top-2'}`}
         >
-            {/* Animated Background */}
-            <div className="absolute inset-0 opacity-10">
-                <div className="absolute top-0 left-0 w-full h-full bg-gradient-to-br from-purple-500 via-transparent to-blue-500 animate-gradient-shift"></div>
-            </div>
-
-            {/* Header (Draggable) */}
             <div
-                className="relative h-14 bg-gradient-to-r from-purple-900/40 to-blue-900/40 border-b border-purple-500/30 flex items-center justify-between px-4 cursor-move select-none backdrop-blur-sm"
-                onMouseDown={handleMouseDown}
+                className={`flex h-14 shrink-0 items-center justify-between border-b border-white/10 bg-slate-900 px-4 select-none ${
+                    desktop ? 'cursor-move' : ''
+                }`}
+                onMouseDown={startDrag}
             >
                 <div className="flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-full bg-gradient-to-br from-purple-500 to-blue-500 flex items-center justify-center shadow-[0_0_20px_rgba(139,92,246,0.6)] animate-glow-pulse">
-                        <Orbit size={16} className="text-white animate-spin" style={{ animationDuration: '8s' }} />
+                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-500/15 text-sky-300">
+                        <Bot size={16} />
                     </div>
                     <div>
-                        <div className="flex items-center gap-2 text-white font-bold text-sm">
-                            BLACKHOLE AI
-                            <span className="px-1.5 py-0.5 bg-purple-500/20 border border-purple-500/30 rounded text-[8px] font-bold text-purple-300">v2.0</span>
-                        </div>
-                        <div className="text-[10px] text-gray-400 font-mono">Powered by Gemini</div>
+                        <div className="text-sm font-semibold text-white">Blackhole AI</div>
+                        <div className="text-[11px] text-slate-500">Coding assistant</div>
                     </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1" onMouseDown={(event) => event.stopPropagation()}>
                     <button
-                        onClick={() => setIsMinimized(!isMinimized)}
-                        className="p-1.5 hover:bg-white/10 rounded text-gray-400 hover:text-white transition-colors"
-                        onMouseDown={(e) => e.stopPropagation()}
+                        onClick={() => setIsMinimized((value) => !value)}
+                        className="rounded-lg p-2 text-slate-400 transition-colors hover:bg-white/10 hover:text-white"
+                        aria-label={isMinimized ? 'Expand assistant' : 'Minimize assistant'}
                     >
                         {isMinimized ? <Maximize2 size={14} /> : <Minimize2 size={14} />}
                     </button>
                     <button
                         onClick={onClose}
-                        className="p-1.5 hover:bg-red-500/20 rounded text-gray-400 hover:text-red-400 transition-colors"
-                        onMouseDown={(e) => e.stopPropagation()}
+                        className="rounded-lg p-2 text-slate-400 transition-colors hover:bg-white/10 hover:text-white"
+                        aria-label="Close assistant"
                     >
                         <X size={14} />
                     </button>
@@ -160,125 +163,121 @@ export const Blackhole: React.FC<BlackholeProps> = ({ onClose }) => {
 
             {!isMinimized && (
                 <>
-                    {/* Chat Area */}
-                    <div className="relative flex-1 overflow-y-auto p-4 space-y-4 scrollbar-thin scrollbar-thumb-purple-500/30 scrollbar-track-transparent">
+                    <div className="flex-1 space-y-4 overflow-y-auto p-4" aria-live="polite">
                         {messages.map((msg, idx) => (
-                            <div key={idx} className={`flex gap-3 group ${msg.role === 'user' ? 'flex-row-reverse' : 'flex-row'}`}>
-                                {/* Avatar */}
-                                <div className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${msg.role === 'user'
-                                    ? 'bg-gradient-to-br from-blue-500 to-cyan-500 shadow-[0_0_15px_rgba(59,130,246,0.4)]'
-                                    : 'bg-gradient-to-br from-purple-500 to-pink-500 shadow-[0_0_15px_rgba(168,85,247,0.4)]'
-                                    }`}>
-                                    {msg.role === 'user' ? <UserIcon size={14} className="text-white" /> : <Bot size={14} className="text-white" />}
+                            <div key={idx} className={`group flex gap-3 ${msg.role === 'user' ? 'flex-row-reverse' : 'flex-row'}`}>
+                                <div
+                                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${
+                                        msg.role === 'user' ? 'bg-sky-500 text-slate-950' : 'bg-slate-800 text-sky-300'
+                                    }`}
+                                >
+                                    {msg.role === 'user' ? <UserIcon size={13} /> : <Bot size={13} />}
                                 </div>
 
-                                {/* Message Bubble */}
-                                <div className={`flex flex-col max-w-[75%] ${msg.role === 'user' ? 'items-end' : 'items-start'}`}>
+                                <div className={`flex max-w-[80%] flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}>
                                     <div
-                                        className={`px-4 py-3 rounded-2xl text-xs leading-relaxed shadow-lg overflow-hidden break-words whitespace-pre-wrap transition-all duration-300 animate-slide-up ${msg.role === 'user'
-                                            ? 'bg-gradient-to-br from-blue-600 to-cyan-600 text-white rounded-tr-sm'
-                                            : 'glass-effect border border-purple-500/30 text-gray-200 rounded-tl-sm hover:border-purple-500/50'
-                                            }`}
+                                        className={`overflow-hidden break-words rounded-2xl px-4 py-2.5 text-[13px] leading-relaxed ${
+                                            msg.role === 'user'
+                                                ? 'rounded-tr-sm bg-sky-500 text-slate-950'
+                                                : 'rounded-tl-sm border border-white/[0.08] bg-slate-800/60 text-slate-200'
+                                        }`}
                                     >
                                         <ReactMarkdown
                                             remarkPlugins={[remarkGfm]}
                                             components={{
                                                 code({ className, children, ...props }) {
-                                                    const match = /language-(\w+)/.exec(className || '')
-                                                    const isInline = !match && !className?.includes('language-') && !String(children).includes('\n');
-                                                    // @ts-ignore
-                                                    const isCodeBlock = !isInline;
-                                                    return isCodeBlock ? (
-                                                        <code className={`block bg-[#0a0a0a] border border-[#333] rounded-lg p-3 my-2 font-mono text-xs overflow-x-auto text-green-400 ${className}`} {...props}>
+                                                    const isBlock = /language-/.test(className || '') || String(children).includes('\n');
+                                                    return isBlock ? (
+                                                        <code
+                                                            className={`my-2 block overflow-x-auto rounded-lg border border-white/10 bg-slate-950 p-3 font-mono text-xs text-slate-200 ${className ?? ''}`}
+                                                            {...props}
+                                                        >
                                                             {children}
                                                         </code>
                                                     ) : (
-                                                        <code className="bg-[#0a0a0a] border border-[#333] rounded px-1.5 py-0.5 font-mono text-[10px] text-amber-500" {...props}>
+                                                        <code className="rounded bg-slate-950/70 px-1.5 py-0.5 font-mono text-[11px] text-amber-300" {...props}>
                                                             {children}
                                                         </code>
-                                                    )
+                                                    );
                                                 },
                                                 p: ({ children }) => <p className="mb-2 last:mb-0">{children}</p>,
-                                                ul: ({ children }) => <ul className="list-disc list-inside mb-2 space-y-1">{children}</ul>,
-                                                ol: ({ children }) => <ol className="list-decimal list-inside mb-2 space-y-1">{children}</ol>,
-                                                li: ({ children }) => <li className="text-gray-300">{children}</li>,
-                                                a: ({ href, children }) => <a href={href} target="_blank" rel="noopener noreferrer" className="text-blue-400 hover:underline">{children}</a>,
-                                                strong: ({ children }) => <strong className="text-white font-bold">{children}</strong>,
-                                                blockquote: ({ children }) => <blockquote className="border-l-2 border-purple-500 pl-3 my-2 italic text-gray-400">{children}</blockquote>,
+                                                ul: ({ children }) => <ul className="mb-2 list-inside list-disc space-y-1">{children}</ul>,
+                                                ol: ({ children }) => <ol className="mb-2 list-inside list-decimal space-y-1">{children}</ol>,
+                                                a: ({ href, children }) => (
+                                                    <a href={href} target="_blank" rel="noopener noreferrer" className="text-sky-300 underline-offset-2 hover:underline">
+                                                        {children}
+                                                    </a>
+                                                ),
+                                                strong: ({ children }) => <strong className="font-semibold">{children}</strong>,
+                                                blockquote: ({ children }) => (
+                                                    <blockquote className="my-2 border-l-2 border-slate-600 pl-3 text-slate-400">{children}</blockquote>
+                                                ),
                                             }}
                                         >
                                             {msg.text}
                                         </ReactMarkdown>
                                     </div>
 
-                                    {/* Actions */}
-                                    <div className={`flex gap-2 mt-1.5 opacity-0 group-hover:opacity-100 transition-opacity ${msg.role === 'user' ? 'flex-row-reverse' : 'flex-row'}`}>
-                                        {msg.role === 'model' && (
-                                            <>
-                                                <button
-                                                    onClick={() => handleCopy(msg.text, idx)}
-                                                    className="p-1 text-gray-600 hover:text-purple-400 transition-colors"
-                                                    title="Copy"
-                                                >
-                                                    {copiedIndex === idx ? <Check size={10} className="text-green-400" /> : <Copy size={10} />}
-                                                </button>
-                                                <button
-                                                    onClick={() => handleFeedback(idx, 'like')}
-                                                    className={`p-1 transition-colors ${msg.feedback === 'like' ? 'text-green-400' : 'text-gray-600 hover:text-green-400'}`}
-                                                    title="Helpful"
-                                                >
-                                                    <ThumbsUp size={10} />
-                                                </button>
-                                                <button
-                                                    onClick={() => handleFeedback(idx, 'dislike')}
-                                                    className={`p-1 transition-colors ${msg.feedback === 'dislike' ? 'text-red-400' : 'text-gray-600 hover:text-red-400'}`}
-                                                    title="Not Helpful"
-                                                >
-                                                    <ThumbsDown size={10} />
-                                                </button>
-                                            </>
-                                        )}
-                                    </div>
+                                    {msg.role === 'model' && idx > 0 && (
+                                        <div className="mt-1 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                                            <button
+                                                onClick={() => handleCopy(msg.text, idx)}
+                                                className="rounded p-1 text-slate-500 transition-colors hover:text-slate-200"
+                                                aria-label="Copy response"
+                                            >
+                                                {copiedIndex === idx ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
+                                            </button>
+                                            <button
+                                                onClick={() => handleFeedback(idx, 'like')}
+                                                className={`rounded p-1 transition-colors ${msg.feedback === 'like' ? 'text-emerald-400' : 'text-slate-500 hover:text-emerald-400'}`}
+                                                aria-label="Mark as helpful"
+                                            >
+                                                <ThumbsUp size={12} />
+                                            </button>
+                                            <button
+                                                onClick={() => handleFeedback(idx, 'dislike')}
+                                                className={`rounded p-1 transition-colors ${msg.feedback === 'dislike' ? 'text-rose-400' : 'text-slate-500 hover:text-rose-400'}`}
+                                                aria-label="Mark as not helpful"
+                                            >
+                                                <ThumbsDown size={12} />
+                                            </button>
+                                        </div>
+                                    )}
                                 </div>
                             </div>
                         ))}
                         {isLoading && (
-                            <div className="flex gap-3">
-                                <div className="w-8 h-8 rounded-full bg-gradient-to-br from-purple-500 to-pink-500 flex items-center justify-center animate-pulse">
-                                    <Bot size={14} className="text-white" />
-                                </div>
-                                <div className="flex items-center gap-2 px-4 py-3 bg-[#1e1e1e]/80 backdrop-blur-sm border border-purple-500/20 rounded-2xl rounded-tl-sm">
-                                    <Loader2 size={12} className="animate-spin text-purple-400" />
-                                    <span className="text-xs text-gray-400">Thinking...</span>
-                                </div>
+                            <div className="flex items-center gap-2 pl-10 text-xs text-slate-400">
+                                <Loader2 size={12} className="animate-spin" />
+                                Thinking…
                             </div>
                         )}
                         <div ref={chatEndRef} />
                     </div>
 
-                    {/* Input Area */}
-                    <div className="relative p-4 bg-[#0a0a0a]/50 backdrop-blur-sm border-t border-purple-500/20">
+                    <form
+                        className="shrink-0 border-t border-white/10 bg-slate-900 p-3"
+                        onSubmit={(event) => {
+                            event.preventDefault();
+                            handleSendMessage();
+                        }}
+                    >
                         <div className="flex gap-2">
                             <input
                                 type="text"
                                 value={input}
-                                onChange={(e) => setInput(e.target.value)}
-                                onKeyDown={(e) => e.key === 'Enter' && handleSendMessage()}
-                                placeholder="Ask me anything..."
-                                className="flex-1 bg-[#1e1e1e]/50 border border-purple-500/30 rounded-xl px-4 py-3 text-white text-xs focus:border-purple-500 focus:ring-2 focus:ring-purple-500/30 focus:scale-[1.02] outline-none placeholder-gray-500 transition-all duration-300 focus:shadow-[0_0_20px_rgba(139,92,246,0.2)]"
+                                onChange={(event) => setInput(event.target.value)}
+                                placeholder="Ask anything about code…"
+                                aria-label="Message"
+                                maxLength={4000}
+                                className="input"
                             />
-                            <button
-                                onClick={handleSendMessage}
-                                disabled={isLoading || !input.trim()}
-                                className="px-4 py-3 bg-gradient-to-r from-purple-600 to-blue-600 hover:from-purple-500 hover:to-blue-500 text-white rounded-xl transition-all duration-300 shadow-[0_0_20px_rgba(139,92,246,0.3)] hover:shadow-[0_0_30px_rgba(139,92,246,0.6)] hover:scale-105 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100 flex items-center gap-2"
-                            >
-                                <Send size={14} />
+                            <button type="submit" disabled={isLoading || !input.trim()} className="btn-primary px-3" aria-label="Send message">
+                                <Send size={15} />
                             </button>
                         </div>
-                        <div className="text-[9px] text-gray-600 mt-2 text-center">
-                            AI can make mistakes. Verify important information.
-                        </div>
-                    </div>
+                        <p className="mt-2 text-center text-[11px] text-slate-500">AI can make mistakes. Verify important information.</p>
+                    </form>
                 </>
             )}
         </div>

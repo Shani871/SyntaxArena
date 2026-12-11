@@ -1,8 +1,15 @@
 package com.syntaxarena.backend.model;
 
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+
 public class ConceptRequest {
+    @NotBlank(message = "concept is required")
+    @Size(max = 200)
     private String concept;
+    @Size(max = 40)
     private String language;
+    @Size(max = 30)
     private String level; // Beginner, Intermediate, Advanced
 
     public ConceptRequest() {

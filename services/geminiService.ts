@@ -1,14 +1,13 @@
-import { GoogleGenAI, Type } from "@google/genai";
-import { Problem, VisualizerStep } from "../types";
+import { GoogleGenAI } from "@google/genai";
+import { Problem } from "../types";
 
 // Initialize Gemini lazily to avoid crash if API key is missing
-let aiInstance: any = null;
+let aiInstance: GoogleGenAI | null = null;
 
 const getAI = () => {
   if (aiInstance) return aiInstance;
   const apiKey = import.meta.env.VITE_GEMINI_API_KEY || "";
   if (!apiKey) {
-    console.warn("VITE_GEMINI_API_KEY is missing. AI features will be limited.");
     return null;
   }
   aiInstance = new GoogleGenAI({ apiKey });
@@ -63,7 +62,7 @@ export const getInvigilatorHint = async (
   hintType: 'GENERAL' | 'SYNTAX' | 'LOGIC' | 'OPTIMIZATION' | 'EXPLANATION' = 'GENERAL'
 ): Promise<string> => {
   const ai = getAI();
-  if (!ai) return "System Offline: Neural Link Severed (Check API Key).";
+  if (!ai) return "Hints are unavailable: the AI assistant is not configured for this environment.";
 
   let specificInstruction = "";
   switch (hintType) {
@@ -117,7 +116,7 @@ export const getInvigilatorHint = async (
   try {
     const response = await ai.models.generateContent({
       model: MODEL_FLASH,
-      contents: conversation as any,
+      contents: conversation,
       config: {
         systemInstruction: systemInstruction,
       }
@@ -130,114 +129,11 @@ export const getInvigilatorHint = async (
 };
 
 /**
- * Visualizes code execution logic.
- */
-export const visualizeCodeExecution = async (code: string): Promise<VisualizerStep[]> => {
-  const ai = getAI();
-  if (!ai) {
-    return [{ step: 1, description: "API Key Missing", changedVariables: {} }];
-  }
-
-  const prompt = `
-    Analyze this code snippet and break it down into a visual execution flow of exactly 4-6 key steps.
-    Return JSON format only.
-    
-    Code:
-    ${code}
-  `;
-
-  try {
-    const response = await ai.models.generateContent({
-      model: MODEL_FLASH,
-      contents: prompt,
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              step: { type: Type.INTEGER },
-              description: { type: Type.STRING },
-              changedVariables: {
-                type: Type.OBJECT,
-                description: "Key-value pairs of variables changed in this step"
-              }
-            }
-          }
-        }
-      }
-    });
-
-    const text = response.text;
-    if (!text) throw new Error("No response text");
-    return JSON.parse(text) as VisualizerStep[];
-  } catch (error) {
-    console.error("Visualizer error", error);
-    return [{ step: 1, description: "Could not visualize code.", changedVariables: {} }];
-  }
-};
-
-/**
- * Explains concept in native language (Story Mode).
- */
-export const explainConceptSimple = async (concept: string, language: string, level: 'Beginner' | 'Intermediate' | 'Advanced'): Promise<string> => {
-  const ai = getAI();
-  if (!ai) return "Service unavailable.";
-
-  const prompt = `
-    Explain the backend computer science concept "${concept}" to a ${level} level student in the language "${language}".
-    Use a simple analogy or story (e.g., cooking, traffic, organizing a room).
-    Keep it under 150 words.
-  `;
-
-  try {
-    const response = await ai.models.generateContent({
-      model: MODEL_FLASH,
-      contents: prompt,
-    });
-    return response.text || "Could not generate explanation.";
-  } catch (error) {
-    return "Error generating explanation.";
-  }
-};
-
-/**
- * Generates a story explanation for a specific block of code.
- */
-export const generateCodeStory = async (code: string, language: string): Promise<string> => {
-  const ai = getAI();
-  if (!ai) return "Service unavailable.";
-
-  const prompt = `
-    Read the following code and explain exactly what it does in the form of a simple story.
-    Language: ${language}
-    Target Audience: Beginner Developer
-    
-    Code:
-    ${code}
-    
-    Output Format:
-    A short narrative story (max 200 words) where the code elements are characters or objects.
-  `;
-
-  try {
-    const response = await ai.models.generateContent({
-      model: MODEL_FLASH,
-      contents: prompt,
-    });
-    return response.text || "Could not generate story.";
-  } catch (error) {
-    return "Error generating code story.";
-  }
-};
-
-/**
  * Generates an ASCII/Text-based diagram for an API route.
  */
 export const generateApiDiagram = async (code: string): Promise<string> => {
   const ai = getAI();
-  if (!ai) return "Service unavailable. (Check API Key)";
+  if (!ai) return "Diagram generation is unavailable: the AI assistant is not configured for this environment.";
 
   const prompt = `
     Analyze this backend API route code.
@@ -259,75 +155,5 @@ export const generateApiDiagram = async (code: string): Promise<string> => {
     return response.text || "Could not generate diagram.";
   } catch (error) {
     return "Error generating diagram.";
-  }
-};
-
-/**
- * BlackHole Chatbot Service via backend NVIDIA API
- */
-export const chatWithBlackhole = async (history: { role: string; text: string }[], message: string, token?: string): Promise<string> => {
-  try {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    };
-
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
-
-    const response = await fetch('/api/blackhole', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        message,
-        history,
-      }),
-    });
-
-
-    if (!response.ok) {
-      throw new Error(`Backend error: ${response.status}`);
-    }
-
-    const data = await response.json();
-    return data.response || ">> The Void returned nothing.";
-  } catch (error: any) {
-    console.error("Blackhole error", error);
-    return ">> ERROR: Entropy overwhelmed the connection. " + error.message;
-  }
-};
-
-/**
- * Chat with a specific document context via backend NVIDIA API.
- */
-export const chatWithDocument = async (history: { role: string; text: string }[], documentContent: string, message: string, token?: string): Promise<string> => {
-  try {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    };
-
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
-
-    const response = await fetch('/api/doc-chat', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        documentContent,
-        message,
-        history,
-      }),
-    });
-
-    if (!response.ok) {
-      throw new Error(`Backend error: ${response.status}`);
-    }
-
-    const data = await response.json();
-    return data.response || "I could not generate a response.";
-  } catch (error: any) {
-    console.error("DocChat error", error);
-    return `Error communicating with the assistant: ${error.message}`;
   }
 };

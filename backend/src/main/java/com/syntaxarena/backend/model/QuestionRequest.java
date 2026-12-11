@@ -1,8 +1,13 @@
 package com.syntaxarena.backend.model;
 
+import jakarta.validation.constraints.Size;
+
 public class QuestionRequest {
+    @Size(max = 100)
     private String topic;
+    @Size(max = 20)
     private String difficulty; // e.g., "easy", "medium", "hard"
+    @Size(max = 20)
     private String language; // e.g., "java", "python"
 
     public String getTopic() {

@@ -62,7 +62,7 @@ export const ProctoringSetup: React.FC<ProctoringSetupProps> = ({
 
     return (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/90 backdrop-blur-md">
-            <div className="bg-[#18181b] border border-[#333] rounded-2xl p-8 max-w-lg w-full mx-4 shadow-2xl">
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-8 max-w-lg w-full mx-4 shadow-2xl">
                 {/* Header */}
                 <div className="flex items-center gap-3 mb-6">
                     <div className="w-12 h-12 bg-cyber-purple/20 rounded-xl flex items-center justify-center">
@@ -75,7 +75,7 @@ export const ProctoringSetup: React.FC<ProctoringSetupProps> = ({
                 </div>
 
                 {/* Camera Preview */}
-                <div className="relative rounded-xl overflow-hidden bg-[#0f0f10] mb-6 aspect-video">
+                <div className="relative rounded-xl overflow-hidden bg-slate-950 mb-6 aspect-video">
                     {hasPermission ? (
                         <>
                             <video
@@ -109,7 +109,7 @@ export const ProctoringSetup: React.FC<ProctoringSetupProps> = ({
                 </div>
 
                 {/* Rules */}
-                <div className="bg-[#0f0f10] rounded-xl p-4 mb-6">
+                <div className="bg-slate-950 rounded-xl p-4 mb-6">
                     <h3 className="text-sm font-bold text-white mb-3 flex items-center gap-2">
                         <AlertTriangle size={14} className="text-yellow-400" />
                         Proctoring Rules
@@ -134,7 +134,7 @@ export const ProctoringSetup: React.FC<ProctoringSetupProps> = ({
                 <div className="flex gap-3">
                     <button
                         onClick={onCancel}
-                        className="flex-1 py-3 px-4 bg-[#27272a] hover:bg-[#333] text-white text-sm font-bold rounded-xl transition-colors"
+                        className="flex-1 py-3 px-4 bg-slate-800/50 hover:bg-slate-800 text-white text-sm font-bold rounded-xl transition-colors"
                     >
                         Exit to Home
                     </button>
@@ -162,7 +162,7 @@ export const ProctoringSetup: React.FC<ProctoringSetupProps> = ({
                             onClick={onReady}
                             disabled={!canStart}
                             className={`flex-1 py-3 px-4 text-white text-sm font-bold rounded-xl transition-all flex items-center justify-center gap-2 ${canStart
-                                ? 'bg-green-600 hover:bg-green-500 shadow-[0_0_15px_rgba(34,197,94,0.3)]'
+                                ? 'bg-green-600 hover:bg-green-500'
                                 : 'bg-gray-600 cursor-not-allowed opacity-50'
                                 }`}
                         >

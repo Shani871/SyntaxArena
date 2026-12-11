@@ -1,9 +1,15 @@
 package com.syntaxarena.backend.model;
 
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+
 import java.util.List;
 
 public class BlackholeRequest {
+    @NotBlank(message = "message is required")
+    @Size(max = 4000)
     private String message;
+    @Size(max = 40)
     private List<ChatHistoryItem> history;
 
     public BlackholeRequest() {

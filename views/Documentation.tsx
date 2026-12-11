@@ -138,29 +138,29 @@ export const Documentation: React.FC = () => {
     };
 
     return (
-        <div className="h-full w-full flex flex-col md:flex-row bg-[#1e1e1e] font-mono text-sm overflow-hidden">
+        <div className="h-full w-full flex flex-col md:flex-row bg-slate-900 text-sm overflow-hidden">
             {/* Sidebar */}
-            <div className="w-full md:w-72 h-1/3 md:h-full border-b md:border-b-0 md:border-r border-[#333] bg-[#252526] flex flex-col shrink-0">
+            <div className="w-full md:w-72 h-1/3 md:h-full border-b md:border-b-0 md:border-r border-slate-800 bg-slate-800/50 flex flex-col shrink-0">
                 {/* Search & Add */}
-                <div className="p-4 border-b border-[#333] space-y-3">
+                <div className="p-4 border-b border-slate-800 space-y-3">
                     <div className="flex justify-between items-center">
-                        <span className="text-xs font-bold text-[#858585] uppercase tracking-wider">Explorer</span>
+                        <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">Explorer</span>
                         <button
                             onClick={handleCreateNew}
-                            className="p-1 hover:bg-[#333] rounded text-[#ccc] hover:text-white transition-colors"
+                            className="p-1 hover:bg-slate-800 rounded text-slate-300 hover:text-white transition-colors"
                             title="New Document"
                         >
                             <Plus size={16} />
                         </button>
                     </div>
-                    <div className="bg-[#1e1e1e] border border-[#333] rounded px-2 py-1.5 flex items-center gap-2 group focus-within:border-cyber-blue transition-colors">
-                        <Search size={14} className="text-[#555] group-focus-within:text-cyber-blue" />
+                    <div className="bg-slate-900 border border-slate-800 rounded px-2 py-1.5 flex items-center gap-2 group focus-within:border-cyber-blue transition-colors">
+                        <Search size={14} className="text-slate-500 group-focus-within:text-cyber-blue" />
                         <input
                             type="text"
                             placeholder="Search..."
                             value={searchTerm}
                             onChange={(e) => setSearchTerm(e.target.value)}
-                            className="bg-transparent text-white text-xs focus:outline-none w-full placeholder-[#555]"
+                            className="bg-transparent text-white text-xs focus:outline-none w-full placeholder-slate-500"
                         />
                     </div>
                 </div>
@@ -173,7 +173,7 @@ export const Documentation: React.FC = () => {
 
                         return (
                             <div key={cat} className="mb-2">
-                                <div className="flex items-center gap-1 text-[11px] font-bold text-[#858585] px-2 py-1 uppercase tracking-wider">
+                                <div className="flex items-center gap-1 text-[11px] font-bold text-slate-400 px-2 py-1 uppercase tracking-wider">
                                     <Folder size={12} /> {cat}
                                 </div>
                                 <div className="space-y-0.5">
@@ -182,11 +182,11 @@ export const Documentation: React.FC = () => {
                                             key={doc.id}
                                             onClick={() => handleSelectDoc(doc)}
                                             className={`w-full text-left px-3 py-1.5 rounded flex items-center gap-2 text-xs transition-all border-l-2 ${selectedDocId === doc.id
-                                                ? 'bg-[#333] text-white border-cyber-blue'
-                                                : 'text-[#999] hover:bg-[#2d2d2d] hover:text-[#ccc] border-transparent'
+                                                ? 'bg-slate-800 text-white border-cyber-blue'
+                                                : 'text-slate-400 hover:bg-slate-800/50 hover:text-slate-300 border-transparent'
                                                 }`}
                                         >
-                                            <FileText size={12} className={selectedDocId === doc.id ? "text-cyber-blue" : "text-[#666]"} />
+                                            <FileText size={12} className={selectedDocId === doc.id ? "text-cyber-blue" : "text-slate-500"} />
                                             <span className="truncate">{doc.title}</span>
                                         </button>
                                     ))}
@@ -196,17 +196,17 @@ export const Documentation: React.FC = () => {
                     })}
 
                     {filteredDocs.length === 0 && (
-                        <div className="text-center text-[#555] mt-4 text-xs">No documents found.</div>
+                        <div className="text-center text-slate-500 mt-4 text-xs">No documents found.</div>
                     )}
                 </div>
             </div>
 
             {/* Main Content Area */}
-            <div className="flex-1 flex flex-col min-w-0 bg-[#1e1e1e] h-2/3 md:h-full">
+            <div className="flex-1 flex flex-col min-w-0 bg-slate-900 h-2/3 md:h-full">
                 {selectedDoc ? (
                     <>
                         {/* Toolbar */}
-                        <div className="h-14 border-b border-[#333] bg-[#252526] flex items-center justify-between px-6 shrink-0">
+                        <div className="h-14 border-b border-slate-800 bg-slate-800/50 flex items-center justify-between px-6 shrink-0">
                             <div className="flex items-center gap-3">
                                 <div className="p-2 bg-cyber-blue/10 rounded text-cyber-blue">
                                     <FileText size={20} />
@@ -217,19 +217,19 @@ export const Documentation: React.FC = () => {
                                             type="text"
                                             value={editForm.title || ''}
                                             onChange={(e) => setEditForm({ ...editForm, title: e.target.value })}
-                                            className="bg-[#1e1e1e] border border-[#444] rounded px-2 py-0.5 text-sm font-bold text-white focus:border-cyber-blue outline-none w-32 md:w-64"
+                                            className="bg-slate-900 border border-slate-700 rounded px-2 py-0.5 text-sm font-bold text-white focus:border-cyber-blue outline-none w-32 md:w-64"
                                             placeholder="Document Title"
                                         />
                                     ) : (
                                         <h1 className="text-sm font-bold text-white line-clamp-1">{selectedDoc.title}</h1>
                                     )}
-                                    <div className="flex items-center gap-2 text-[10px] text-[#858585] mt-0.5">
+                                    <div className="flex items-center gap-2 text-[10px] text-slate-400 mt-0.5">
                                         {isEditing ? (
                                             <input
                                                 type="text"
                                                 value={editForm.category || ''}
                                                 onChange={(e) => setEditForm({ ...editForm, category: e.target.value })}
-                                                className="bg-[#1e1e1e] border border-[#444] rounded px-1 py-0 text-[10px] text-[#858585] focus:border-cyber-blue outline-none"
+                                                className="bg-slate-900 border border-slate-700 rounded px-1 py-0 text-[10px] text-slate-400 focus:border-cyber-blue outline-none"
                                                 placeholder="Category"
                                             />
                                         ) : (
@@ -248,17 +248,17 @@ export const Documentation: React.FC = () => {
                                     onClick={() => setShowAssistant(!showAssistant)}
                                     className={`px-3 py-1.5 rounded text-xs font-bold transition-colors flex items-center gap-2 border ${showAssistant
                                         ? 'bg-cyber-purple/20 text-cyber-purple border-cyber-purple'
-                                        : 'bg-[#333] hover:bg-[#444] text-[#ccc] border-transparent'
+                                        : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-transparent'
                                         }`}
                                 >
                                     <Sparkles size={14} /> <span className="hidden md:inline">{showAssistant ? 'Hide Assistant' : 'Ask AI'}</span>
                                 </button>
-                                <div className="h-4 w-px bg-[#444] mx-1"></div>
+                                <div className="h-4 w-px bg-slate-700 mx-1"></div>
                                 {isEditing ? (
                                     <>
                                         <button
                                             onClick={() => setIsEditing(false)}
-                                            className="px-3 py-1.5 rounded hover:bg-[#333] text-[#858585] text-xs font-bold transition-colors flex items-center gap-2"
+                                            className="px-3 py-1.5 rounded hover:bg-slate-800 text-slate-400 text-xs font-bold transition-colors flex items-center gap-2"
                                         >
                                             <X size={14} /> <span className="hidden md:inline">Cancel</span>
                                         </button>
@@ -273,7 +273,7 @@ export const Documentation: React.FC = () => {
                                     <>
                                         <button
                                             onClick={handleDelete}
-                                            className="p-2 rounded hover:bg-red-900/20 text-[#858585] hover:text-red-400 transition-colors"
+                                            className="p-2 rounded hover:bg-red-900/20 text-slate-400 hover:text-red-400 transition-colors"
                                             title="Delete"
                                         >
                                             <Trash2 size={16} />
@@ -298,13 +298,13 @@ export const Documentation: React.FC = () => {
                                         <textarea
                                             value={editForm.content || ''}
                                             onChange={(e) => setEditForm({ ...editForm, content: e.target.value })}
-                                            className="w-full flex-1 bg-[#1e1e1e] text-[#d4d4d4] font-mono text-sm leading-relaxed p-4 border border-[#333] rounded focus:border-cyber-blue outline-none resize-none"
+                                            className="w-full flex-1 bg-slate-900 text-slate-300 font-mono text-sm leading-relaxed p-4 border border-slate-800 rounded focus:border-cyber-blue outline-none resize-none"
                                             placeholder="Type your documentation content here..."
                                             spellCheck={false}
                                         />
                                     ) : (
                                         <div className="prose prose-invert prose-sm max-w-none">
-                                            <div className="whitespace-pre-wrap text-[#d4d4d4] leading-relaxed font-mono">
+                                            <div className="whitespace-pre-wrap text-slate-300 leading-relaxed font-mono">
                                                 {selectedDoc.content}
                                             </div>
                                         </div>
@@ -314,7 +314,7 @@ export const Documentation: React.FC = () => {
 
                             {/* AI Assistant Sidebar */}
                             {showAssistant && (
-                                <div className="w-80 border-l border-[#333] shrink-0 z-10 bg-[#1e1e1e]">
+                                <div className="w-80 border-l border-slate-800 shrink-0 z-10 bg-slate-900">
                                     <DocChat
                                         documentContent={isEditing ? (editForm.content || "") : selectedDoc.content}
                                         onClose={() => setShowAssistant(false)}
@@ -325,7 +325,7 @@ export const Documentation: React.FC = () => {
                         </div>
                     </>
                 ) : (
-                    <div className="flex-1 flex flex-col items-center justify-center text-[#555]">
+                    <div className="flex-1 flex flex-col items-center justify-center text-slate-500">
                         <FileText size={48} className="mb-4 opacity-20" />
                         <p className="text-sm">Select a document to view or edit</p>
                     </div>

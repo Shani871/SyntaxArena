@@ -93,10 +93,10 @@ export const Settings: React.FC = () => {
   return (
     <div className="h-full w-full overflow-y-auto px-4 py-6 md:px-8 md:py-8">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 pb-24">
-        <section className="rounded-[32px] border border-white/10 bg-white/[0.04] p-6 shadow-2xl backdrop-blur-xl md:p-8">
+        <section className="rounded-2xl border border-white/10 bg-white/[0.04] p-6 shadow-2xl backdrop-blur-xl md:p-8">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.3em] text-slate-500">Settings</p>
+              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">Settings</p>
               <h1 className="mt-2 text-4xl font-semibold tracking-tight text-white">System configuration</h1>
               <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-300">
                 This screen now saves locally without blocking alerts and keeps the controls grouped into cleaner, more readable sections.
@@ -121,7 +121,7 @@ export const Settings: React.FC = () => {
         </section>
 
         <div className="grid gap-6 lg:grid-cols-[240px_1fr]">
-          <aside className="rounded-[28px] border border-white/10 bg-slate-950/70 p-4">
+          <aside className="rounded-2xl border border-white/10 bg-slate-950/70 p-4">
             <div className="space-y-2">
               {sections.map(({ id, label, icon: Icon }) => (
                 <button
@@ -148,7 +148,7 @@ export const Settings: React.FC = () => {
             </div>
           </aside>
 
-          <section className="rounded-[28px] border border-white/10 bg-white/[0.04] p-6 backdrop-blur-xl">
+          <section className="rounded-2xl border border-white/10 bg-white/[0.04] p-6 backdrop-blur-xl">
             {activeTab === 'GENERAL' && (
               <div className="space-y-4">
                 <SettingRow
@@ -159,13 +159,13 @@ export const Settings: React.FC = () => {
                     <div className="inline-flex rounded-full border border-white/10 bg-white/[0.03] p-1">
                       <button
                         onClick={() => updateSetting('theme', 'dark')}
-                        className={`rounded-full px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.2em] ${settings.theme === 'dark' ? 'bg-sky-500 text-slate-950' : 'text-slate-500'}`}
+                        className={`rounded-full px-3 py-1.5 text-xs font-semibold uppercase tracking-wider ${settings.theme === 'dark' ? 'bg-sky-500 text-slate-950' : 'text-slate-500'}`}
                       >
                         Dark
                       </button>
                       <button
                         onClick={() => updateSetting('theme', 'light')}
-                        className={`rounded-full px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.2em] ${settings.theme === 'light' ? 'bg-sky-500 text-slate-950' : 'text-slate-500'}`}
+                        className={`rounded-full px-3 py-1.5 text-xs font-semibold uppercase tracking-wider ${settings.theme === 'light' ? 'bg-sky-500 text-slate-950' : 'text-slate-500'}`}
                       >
                         Light
                       </button>

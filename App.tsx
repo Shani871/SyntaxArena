@@ -1,9 +1,9 @@
-import React, { Suspense, lazy, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { MessageSquare } from 'lucide-react';
 import { Navbar } from './components/Navbar';
 import { AppLoader } from './components/AppLoader';
 import { useAuth } from './components/AuthContext';
-import { GameMode, ScheduledBattle } from './types';
+import { ArenaMatch, GameMode, ScheduledBattle } from './types';
 import { readStorage, storageKeys, writeStorage } from './utils/storage';
 
 const Landing = lazy(() => import('./views/Landing').then((module) => ({ default: module.Landing })));
@@ -25,8 +25,22 @@ const Blackhole = lazy(() => import('./components/Blackhole').then((module) => (
 
 function App() {
   const { user, loading } = useAuth();
-  const [mode, setMode] = useState<GameMode>(GameMode.AUTH);
+  const [mode, setModeState] = useState<GameMode>(GameMode.AUTH);
   const [isChatOpen, setIsChatOpen] = useState(false);
+  const [arenaMatch, setArenaMatch] = useState<ArenaMatch | null>(null);
+
+  // Leaving the battle screen ends any arena match context.
+  const setMode = useCallback((next: GameMode) => {
+    if (next !== GameMode.BATTLE) {
+      setArenaMatch(null);
+    }
+    setModeState(next);
+  }, []);
+
+  const handleArenaMatchFound = useCallback((match: ArenaMatch) => {
+    setArenaMatch(match);
+    setModeState(GameMode.BATTLE);
+  }, []);
   const [scheduledBattles, setScheduledBattles] = useState<ScheduledBattle[]>(() =>
     readStorage<ScheduledBattle[]>(storageKeys.scheduledBattles, []),
   );
@@ -45,7 +59,7 @@ function App() {
 
     setMode(GameMode.AUTH);
     setIsChatOpen(false);
-  }, [loading, mode, user]);
+  }, [loading, mode, user, setMode]);
 
   useEffect(() => {
     writeStorage(storageKeys.scheduledBattles, scheduledBattles);
@@ -62,18 +76,25 @@ function App() {
   const renderView = () => {
     switch (mode) {
       case GameMode.AUTH:
-        return <Auth setMode={setMode} />;
+        return <Auth />;
       case GameMode.HOME:
         return <Landing setMode={setMode} onScheduleBattle={handleAddBattle} />;
       case GameMode.DASHBOARD:
         return <Dashboard setMode={setMode} scheduledBattles={scheduledBattles} onRemoveBattle={handleRemoveBattle} />;
       case GameMode.BATTLE:
       case GameMode.ASSESSMENT:
-        return <BattleArena key={mode} mode={mode} setMode={setMode} />;
+        return (
+          <BattleArena
+            key={arenaMatch ? arenaMatch.sessionId : mode}
+            mode={mode}
+            setMode={setMode}
+            arenaMatch={mode === GameMode.BATTLE ? arenaMatch : null}
+          />
+        );
       case GameMode.PRACTICE:
-        return <BattleArena key="practice" mode={GameMode.PRACTICE} />;
+        return <BattleArena key="practice" mode={GameMode.PRACTICE} setMode={setMode} />;
       case GameMode.ARENA:
-        return <ArenaLobby setMode={setMode} />;
+        return <ArenaLobby onMatchFound={handleArenaMatchFound} />;
       case GameMode.VISUALIZER:
         return <Visualizer />;
       case GameMode.PLAYGROUND:
@@ -102,7 +123,7 @@ function App() {
   if (loading) {
     return (
       <div className="flex h-full w-full bg-slate-950">
-        <AppLoader label="Connecting account" />
+        <AppLoader label="Signing you in" />
       </div>
     );
   }
@@ -110,14 +131,12 @@ function App() {
   const showNavigation = mode !== GameMode.AUTH;
 
   return (
-    <div className="flex h-full w-full flex-col-reverse overflow-hidden bg-slate-950 text-slate-100 md:flex-row">
+    <div className="flex h-full w-full flex-col overflow-hidden bg-slate-950 text-slate-100 md:flex-row">
       {showNavigation && <Navbar currentMode={mode} setMode={setMode} />}
 
-      <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[radial-gradient(circle_at_top_left,_rgba(14,165,233,0.14),_transparent_34%),radial-gradient(circle_at_bottom_right,_rgba(45,212,191,0.1),_transparent_34%),linear-gradient(180deg,_#020617_0%,_#0f172a_100%)]">
-        <div className="pointer-events-none absolute inset-0 -z-10 opacity-40" style={{ backgroundImage: 'linear-gradient(rgba(148,163,184,0.08) 1px, transparent 1px), linear-gradient(90deg, rgba(148,163,184,0.08) 1px, transparent 1px)', backgroundSize: '64px 64px' }} />
-
+      <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-slate-950">
         <div className="relative flex h-full w-full flex-1 flex-col overflow-hidden">
-          <Suspense fallback={<AppLoader label="Loading module" />}>{renderView()}</Suspense>
+          <Suspense fallback={<AppLoader label="Loading" />}>{renderView()}</Suspense>
         </div>
 
         {showNavigation && (
@@ -125,10 +144,11 @@ function App() {
             {!isChatOpen && (
               <button
                 onClick={() => setIsChatOpen(true)}
-                className="absolute bottom-6 right-6 z-50 flex h-14 w-14 items-center justify-center rounded-2xl border border-sky-400/40 bg-sky-500 text-white shadow-[0_24px_60px_rgba(14,165,233,0.34)] transition hover:-translate-y-1 hover:bg-sky-400"
+                className="absolute bottom-5 right-5 z-40 flex h-12 w-12 items-center justify-center rounded-full bg-sky-500 text-slate-950 shadow-lg shadow-sky-950/50 transition-colors hover:bg-sky-400"
                 title="Open AI assistant"
+                aria-label="Open AI assistant"
               >
-                <MessageSquare size={22} />
+                <MessageSquare size={20} />
               </button>
             )}
 

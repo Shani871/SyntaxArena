@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Upload, FileText, Sparkles, Download, ArrowRight, Check, Loader2, AlertCircle } from 'lucide-react';
 import { GameMode } from '../types';
+import { apiService, getErrorMessage } from '../services/apiService';
 
 interface ResumeBuilderProps {
     setMode: (mode: GameMode) => void;
@@ -31,42 +32,68 @@ interface ResumeData {
     }>;
 }
 
+const asText = (value: unknown): string => (typeof value === 'string' ? value : value == null ? '' : String(value));
+const asList = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+const asRecord = (value: unknown): Record<string, unknown> =>
+    value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+
+/** AI output is not guaranteed to match the schema; coerce it so rendering never crashes. */
+const normalizeResume = (raw: unknown): ResumeData => {
+    const data = asRecord(raw);
+    return {
+        name: asText(data.name),
+        email: asText(data.email),
+        phone: asText(data.phone),
+        location: asText(data.location),
+        summary: asText(data.summary),
+        experience: asList(data.experience).map((item) => {
+            const entry = asRecord(item);
+            const description = entry.description;
+            return {
+                company: asText(entry.company),
+                title: asText(entry.title),
+                duration: asText(entry.duration),
+                description: Array.isArray(description) ? description.map(asText) : description ? [asText(description)] : [],
+            };
+        }),
+        education: asList(data.education).map((item) => {
+            const entry = asRecord(item);
+            return { school: asText(entry.school), degree: asText(entry.degree), year: asText(entry.year) };
+        }),
+        skills: asList(data.skills).map(asText).filter(Boolean),
+        projects: asList(data.projects).map((item) => {
+            const entry = asRecord(item);
+            return {
+                name: asText(entry.name),
+                description: asText(entry.description),
+                technologies: asList(entry.technologies).map(asText).filter(Boolean),
+            };
+        }),
+    };
+};
+
 export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ setMode }) => {
     const [step, setStep] = useState<'choice' | 'upload' | 'form' | 'preview'>('choice');
     const [isUploading, setIsUploading] = useState(false);
     const [isEnhancing, setIsEnhancing] = useState(false);
     const [uploadError, setUploadError] = useState<string | null>(null);
+    const [enhanceError, setEnhanceError] = useState<string | null>(null);
     const [resumeData, setResumeData] = useState<ResumeData | null>(null);
 
     const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
         const file = event.target.files?.[0];
+        event.target.value = '';
         if (!file) return;
 
         setIsUploading(true);
         setUploadError(null);
 
-        const formData = new FormData();
-        formData.append('file', file);
-
         try {
-            const response = await fetch('http://localhost:8080/api/resume/parse', {
-                method: 'POST',
-                body: formData,
-            });
-
-            const result = await response.json();
-
-            if (result.success) {
-                // Parse the JSON data
-                const parsedData = typeof result.data === 'string' ? JSON.parse(result.data) : result.data;
-                setResumeData(parsedData);
-                setStep('preview');
-            } else {
-                setUploadError(result.error || 'Failed to parse resume');
-            }
+            const parsed = await apiService.parseResume(file);
+            setResumeData(normalizeResume(parsed));
+            setStep('preview');
         } catch (error) {
-            setUploadError('Error uploading file. Please try again.');
-            console.error('Upload error:', error);
+            setUploadError(getErrorMessage(error, 'Could not read this resume. Please try again.'));
         } finally {
             setIsUploading(false);
         }
@@ -76,22 +103,13 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ setMode }) => {
         if (!resumeData) return;
 
         setIsEnhancing(true);
+        setEnhanceError(null);
 
         try {
-            const response = await fetch('http://localhost:8080/api/resume/enhance', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ resumeData: JSON.stringify(resumeData) }),
-            });
-
-            const result = await response.json();
-
-            if (result.success) {
-                const enhancedData = typeof result.data === 'string' ? JSON.parse(result.data) : result.data;
-                setResumeData(enhancedData);
-            }
+            const enhanced = await apiService.enhanceResume(resumeData);
+            setResumeData(normalizeResume(enhanced));
         } catch (error) {
-            console.error('Enhancement error:', error);
+            setEnhanceError(getErrorMessage(error, 'Could not enhance the resume. Please try again.'));
         } finally {
             setIsEnhancing(false);
         }
@@ -115,10 +133,10 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ setMode }) => {
     // Choice Screen
     if (step === 'choice') {
         return (
-            <div className="h-full w-full flex flex-col bg-[#0a0a0b] text-white overflow-y-auto">
+            <div className="h-full w-full flex flex-col bg-slate-950 text-white overflow-y-auto">
                 {/* Header */}
-                <div className="p-6 border-b border-[#27272a]">
-                    <h1 className="text-3xl font-black bg-gradient-to-r from-purple-400 via-pink-500 to-red-500 bg-clip-text text-transparent">
+                <div className="p-6 border-b border-slate-800">
+                    <h1 className="text-2xl md:text-3xl font-bold text-white">
                         Resume Builder
                     </h1>
                     <p className="text-gray-500 text-sm mt-1">Create a professional resume powered by AI</p>
@@ -128,9 +146,9 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ setMode }) => {
                 <div className="flex-1 flex items-center justify-center p-6">
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-4xl w-full">
                         {/* Upload Option */}
-                        <div className="bg-gradient-to-br from-[#1a1a2e] to-[#16162d] rounded-2xl border border-purple-500/20 p-8 relative overflow-hidden group hover:border-purple-500/40 transition-all cursor-pointer"
+                        <div className="bg-gradient-to-br from-slate-900 to-slate-900 rounded-2xl border border-purple-500/20 p-8 relative overflow-hidden group hover:border-purple-500/40 transition-all cursor-pointer"
                             onClick={() => setStep('upload')}>
-                            <div className="absolute top-0 right-0 w-64 h-64 bg-purple-500/10 rounded-full blur-3xl -translate-y-1/2 translate-x-1/2 group-hover:bg-purple-500/20 transition-all"></div>
+                            
 
                             <div className="relative z-10">
                                 <div className="w-16 h-16 bg-purple-500/20 rounded-2xl flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
@@ -150,9 +168,9 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ setMode }) => {
                         </div>
 
                         {/* Manual Entry Option */}
-                        <div className="bg-gradient-to-br from-[#1a1a2e] to-[#16162d] rounded-2xl border border-blue-500/20 p-8 relative overflow-hidden group hover:border-blue-500/40 transition-all cursor-pointer"
+                        <div className="bg-gradient-to-br from-slate-900 to-slate-900 rounded-2xl border border-blue-500/20 p-8 relative overflow-hidden group hover:border-blue-500/40 transition-all cursor-pointer"
                             onClick={handleManualEntry}>
-                            <div className="absolute top-0 right-0 w-64 h-64 bg-blue-500/10 rounded-full blur-3xl -translate-y-1/2 translate-x-1/2 group-hover:bg-blue-500/20 transition-all"></div>
+                            
 
                             <div className="relative z-10">
                                 <div className="w-16 h-16 bg-blue-500/20 rounded-2xl flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
@@ -179,12 +197,12 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ setMode }) => {
     // Upload Screen
     if (step === 'upload') {
         return (
-            <div className="h-full w-full flex flex-col bg-[#0a0a0b] text-white overflow-y-auto">
-                <div className="p-6 border-b border-[#27272a]">
+            <div className="h-full w-full flex flex-col bg-slate-950 text-white overflow-y-auto">
+                <div className="p-6 border-b border-slate-800">
                     <button onClick={() => setStep('choice')} className="text-gray-400 hover:text-white mb-4">
                         ← Back
                     </button>
-                    <h1 className="text-3xl font-black bg-gradient-to-r from-purple-400 to-pink-500 bg-clip-text text-transparent">
+                    <h1 className="text-2xl md:text-3xl font-bold text-white">
                         Upload Your Resume
                     </h1>
                 </div>
@@ -192,10 +210,10 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ setMode }) => {
                 <div className="flex-1 flex items-center justify-center p-6">
                     <div className="max-w-2xl w-full">
                         <label className="block">
-                            <div className="border-2 border-dashed border-purple-500/30 rounded-2xl p-12 text-center hover:border-purple-500/50 transition-all cursor-pointer bg-[#1e1e1e]/30">
+                            <div className="border-2 border-dashed border-purple-500/30 rounded-2xl p-12 text-center hover:border-purple-500/50 transition-all cursor-pointer bg-slate-900/30">
                                 <input
                                     type="file"
-                                    accept="image/*,.pdf"
+                                    accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
                                     onChange={handleFileUpload}
                                     className="hidden"
                                     disabled={isUploading}
@@ -209,9 +227,9 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ setMode }) => {
                                 ) : (
                                     <>
                                         <Upload size={48} className="text-purple-400 mx-auto mb-4" />
-                                        <h3 className="text-xl font-bold mb-2">Drop your resume here</h3>
-                                        <p className="text-gray-400 mb-4">or click to browse</p>
-                                        <p className="text-sm text-gray-500">Supports PDF, PNG, JPG (Max 10MB)</p>
+                                        <h3 className="text-xl font-bold mb-2">Choose your resume file</h3>
+                                        <p className="text-gray-400 mb-4">Click to browse your files</p>
+                                        <p className="text-sm text-gray-500">PDF, PNG, JPG or WEBP · up to 5 MB</p>
                                     </>
                                 )}
                             </div>
@@ -232,18 +250,154 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ setMode }) => {
         );
     }
 
+    // Manual entry / edit screen
+    if (step === 'form' && resumeData) {
+        const update = (patch: Partial<ResumeData>) => setResumeData({ ...resumeData, ...patch });
+        const updateItem = <K extends 'experience' | 'education' | 'projects'>(
+            key: K,
+            index: number,
+            patch: Partial<ResumeData[K][number]>,
+        ) => {
+            const list = resumeData[key].map((item, i) => (i === index ? { ...item, ...patch } : item));
+            update({ [key]: list } as Partial<ResumeData>);
+        };
+        const removeItem = (key: 'experience' | 'education' | 'projects', index: number) =>
+            update({ [key]: resumeData[key].filter((_, i) => i !== index) } as Partial<ResumeData>);
+        const field = 'w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none';
+        const sectionTitle = 'text-sm font-semibold uppercase tracking-wider text-slate-400';
+        const addButton = 'text-sm font-medium text-sky-400 hover:text-sky-300';
+        const removeButton = 'text-xs text-slate-500 hover:text-rose-400';
+
+        return (
+            <div className="h-full w-full flex flex-col bg-slate-950 text-white overflow-y-auto">
+                <div className="p-4 md:p-6 border-b border-slate-800 flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                        <button onClick={() => setStep('choice')} className="text-gray-400 hover:text-white mb-2 text-sm">
+                            ← Back
+                        </button>
+                        <h1 className="text-2xl md:text-3xl font-bold text-white">Resume details</h1>
+                        <p className="text-gray-500 text-sm mt-1">Fill in your details, then preview and enhance with AI.</p>
+                    </div>
+                    <button
+                        onClick={() => setStep('preview')}
+                        className="px-4 py-2 bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold rounded-lg flex items-center gap-2 transition-colors"
+                    >
+                        <span>Preview resume</span>
+                        <ArrowRight size={16} />
+                    </button>
+                </div>
+
+                <div className="flex-1 p-4 md:p-6">
+                    <div className="max-w-3xl mx-auto space-y-8">
+                        <section className="space-y-3">
+                            <h2 className={sectionTitle}>Contact</h2>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <input className={field} placeholder="Full name" value={resumeData.name} onChange={(e) => update({ name: e.target.value })} />
+                                <input className={field} placeholder="Email" type="email" value={resumeData.email} onChange={(e) => update({ email: e.target.value })} />
+                                <input className={field} placeholder="Phone" value={resumeData.phone} onChange={(e) => update({ phone: e.target.value })} />
+                                <input className={field} placeholder="Location" value={resumeData.location} onChange={(e) => update({ location: e.target.value })} />
+                            </div>
+                        </section>
+
+                        <section className="space-y-3">
+                            <h2 className={sectionTitle}>Summary</h2>
+                            <textarea className={`${field} min-h-24`} placeholder="A short professional summary" value={resumeData.summary} onChange={(e) => update({ summary: e.target.value })} />
+                        </section>
+
+                        <section className="space-y-3">
+                            <div className="flex items-center justify-between">
+                                <h2 className={sectionTitle}>Experience</h2>
+                                <button className={addButton} onClick={() => update({ experience: [...resumeData.experience, { company: '', title: '', duration: '', description: [] }] })}>+ Add role</button>
+                            </div>
+                            {resumeData.experience.map((exp, idx) => (
+                                <div key={idx} className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/50 p-4">
+                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                        <input className={field} placeholder="Title" value={exp.title} onChange={(e) => updateItem('experience', idx, { title: e.target.value })} />
+                                        <input className={field} placeholder="Company" value={exp.company} onChange={(e) => updateItem('experience', idx, { company: e.target.value })} />
+                                        <input className={field} placeholder="Duration" value={exp.duration} onChange={(e) => updateItem('experience', idx, { duration: e.target.value })} />
+                                    </div>
+                                    <textarea
+                                        className={`${field} min-h-20`}
+                                        placeholder="Achievements (one per line)"
+                                        value={exp.description.join('\n')}
+                                        onChange={(e) => updateItem('experience', idx, { description: e.target.value.split('\n') })}
+                                    />
+                                    <button className={removeButton} onClick={() => removeItem('experience', idx)}>Remove role</button>
+                                </div>
+                            ))}
+                        </section>
+
+                        <section className="space-y-3">
+                            <div className="flex items-center justify-between">
+                                <h2 className={sectionTitle}>Education</h2>
+                                <button className={addButton} onClick={() => update({ education: [...resumeData.education, { school: '', degree: '', year: '' }] })}>+ Add education</button>
+                            </div>
+                            {resumeData.education.map((edu, idx) => (
+                                <div key={idx} className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/50 p-4">
+                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                        <input className={field} placeholder="Degree" value={edu.degree} onChange={(e) => updateItem('education', idx, { degree: e.target.value })} />
+                                        <input className={field} placeholder="School" value={edu.school} onChange={(e) => updateItem('education', idx, { school: e.target.value })} />
+                                        <input className={field} placeholder="Year" value={edu.year} onChange={(e) => updateItem('education', idx, { year: e.target.value })} />
+                                    </div>
+                                    <button className={removeButton} onClick={() => removeItem('education', idx)}>Remove education</button>
+                                </div>
+                            ))}
+                        </section>
+
+                        <section className="space-y-3">
+                            <h2 className={sectionTitle}>Skills</h2>
+                            <input
+                                className={field}
+                                placeholder="Comma-separated, e.g. Java, React, SQL"
+                                value={resumeData.skills.join(', ')}
+                                onChange={(e) => update({ skills: e.target.value.split(',').map((skill) => skill.trimStart()) })}
+                            />
+                        </section>
+
+                        <section className="space-y-3 pb-6">
+                            <div className="flex items-center justify-between">
+                                <h2 className={sectionTitle}>Projects</h2>
+                                <button className={addButton} onClick={() => update({ projects: [...resumeData.projects, { name: '', description: '', technologies: [] }] })}>+ Add project</button>
+                            </div>
+                            {resumeData.projects.map((project, idx) => (
+                                <div key={idx} className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/50 p-4">
+                                    <input className={field} placeholder="Project name" value={project.name} onChange={(e) => updateItem('projects', idx, { name: e.target.value })} />
+                                    <textarea className={`${field} min-h-16`} placeholder="Description" value={project.description} onChange={(e) => updateItem('projects', idx, { description: e.target.value })} />
+                                    <input
+                                        className={field}
+                                        placeholder="Technologies (comma-separated)"
+                                        value={project.technologies.join(', ')}
+                                        onChange={(e) => updateItem('projects', idx, { technologies: e.target.value.split(',').map((tech) => tech.trimStart()) })}
+                                    />
+                                    <button className={removeButton} onClick={() => removeItem('projects', idx)}>Remove project</button>
+                                </div>
+                            ))}
+                        </section>
+                    </div>
+                </div>
+            </div>
+        );
+    }
+
     // Preview Screen
     if (step === 'preview' && resumeData) {
         return (
-            <div className="h-full w-full flex flex-col bg-[#0a0a0b] text-white overflow-y-auto">
-                <div className="p-6 border-b border-[#27272a] flex items-center justify-between">
+            <div className="h-full w-full flex flex-col bg-slate-950 text-white overflow-y-auto">
+                <div className="p-4 md:p-6 border-b border-slate-800 flex flex-wrap items-center justify-between gap-4">
                     <div>
-                        <h1 className="text-3xl font-black bg-gradient-to-r from-purple-400 to-pink-500 bg-clip-text text-transparent">
+                        <h1 className="text-2xl md:text-3xl font-bold text-white">
                             Your Resume
                         </h1>
                         <p className="text-gray-500 text-sm mt-1">Review and enhance your resume</p>
                     </div>
-                    <div className="flex gap-3">
+                    <div className="flex flex-wrap gap-3">
+                        <button
+                            onClick={() => setStep('form')}
+                            className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded-lg flex items-center gap-2 transition-colors"
+                        >
+                            <FileText size={16} />
+                            <span>Edit</span>
+                        </button>
                         <button
                             onClick={handleEnhance}
                             disabled={isEnhancing}
@@ -252,15 +406,25 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ setMode }) => {
                             {isEnhancing ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
                             <span>{isEnhancing ? 'Enhancing...' : 'AI Enhance'}</span>
                         </button>
-                        <button className="px-4 py-2 bg-green-600 hover:bg-green-500 text-white rounded-lg flex items-center gap-2 transition-colors">
+                        <button
+                            onClick={() => window.print()}
+                            title="Opens the print dialog — choose “Save as PDF”"
+                            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg flex items-center gap-2 transition-colors"
+                        >
                             <Download size={16} />
                             <span>Export PDF</span>
                         </button>
                     </div>
                 </div>
 
-                <div className="flex-1 p-6">
-                    <div className="max-w-4xl mx-auto bg-white text-black p-12 rounded-lg shadow-2xl">
+                {enhanceError && (
+                    <div role="alert" className="mx-4 mt-4 md:mx-6 rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+                        {enhanceError}
+                    </div>
+                )}
+
+                <div className="flex-1 p-4 md:p-6">
+                    <div id="resume-sheet" className="max-w-4xl mx-auto bg-white text-black p-6 md:p-12 rounded-lg shadow-2xl">
                         {/* Name & Contact */}
                         <div className="border-b-2 border-gray-800 pb-4 mb-6">
                             <h1 className="text-4xl font-bold mb-2">{resumeData.name || 'Your Name'}</h1>
@@ -291,7 +455,7 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ setMode }) => {
                                         </div>
                                         <p className="text-gray-700 mb-2">{exp.company}</p>
                                         <ul className="list-disc list-inside text-gray-700 space-y-1">
-                                            {exp.description.map((desc, i) => (
+                                            {exp.description.filter((line) => line.trim()).map((desc, i) => (
                                                 <li key={i}>{desc}</li>
                                             ))}
                                         </ul>
@@ -321,7 +485,7 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ setMode }) => {
                             <div className="mb-6">
                                 <h2 className="text-xl font-bold mb-3 text-gray-800">SKILLS</h2>
                                 <div className="flex flex-wrap gap-2">
-                                    {resumeData.skills.map((skill, idx) => (
+                                    {resumeData.skills.filter((skill) => skill.trim()).map((skill, idx) => (
                                         <span key={idx} className="px-3 py-1 bg-gray-200 text-gray-800 rounded-full text-sm">
                                             {skill}
                                         </span>
@@ -339,7 +503,7 @@ export const ResumeBuilder: React.FC<ResumeBuilderProps> = ({ setMode }) => {
                                         <h3 className="font-bold text-gray-900">{project.name}</h3>
                                         <p className="text-gray-700 mb-1">{project.description}</p>
                                         <p className="text-sm text-gray-600">
-                                            <strong>Technologies:</strong> {project.technologies.join(', ')}
+                                            <strong>Technologies:</strong> {project.technologies.filter((tech) => tech.trim()).join(', ')}
                                         </p>
                                     </div>
                                 ))}

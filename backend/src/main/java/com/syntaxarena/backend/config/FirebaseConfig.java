@@ -3,28 +3,32 @@ package com.syntaxarena.backend.config;
 import com.google.auth.oauth2.GoogleCredentials;
 import com.google.firebase.FirebaseApp;
 import com.google.firebase.FirebaseOptions;
+import jakarta.annotation.PostConstruct;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Configuration;
 
-import javax.annotation.PostConstruct;
 import java.io.IOException;
 
 @Configuration
 public class FirebaseConfig {
 
+    private static final Logger log = LoggerFactory.getLogger(FirebaseConfig.class);
+
     @PostConstruct
     public void initialize() {
+        if (!FirebaseApp.getApps().isEmpty()) {
+            return;
+        }
         try {
-            // This will use GOOGLE_APPLICATION_CREDENTIALS environment variable
-            // or default metadata service on GCP
+            // Uses GOOGLE_APPLICATION_CREDENTIALS locally or the metadata server on GCP.
             FirebaseOptions options = FirebaseOptions.builder()
                     .setCredentials(GoogleCredentials.getApplicationDefault())
                     .build();
-
-            if (FirebaseApp.getApps().isEmpty()) {
-                FirebaseApp.initializeApp(options);
-            }
+            FirebaseApp.initializeApp(options);
+            log.info("Firebase Admin SDK initialized.");
         } catch (IOException e) {
-            System.err.println("Firebase initialization failed: " + e.getMessage());
+            log.warn("Firebase initialization failed: {}. Authenticated API calls will be rejected.", e.getMessage());
         }
     }
 }
