@@ -102,8 +102,8 @@ export const Jobs: React.FC = () => {
   });
 
   return (
-    <div className="h-full w-full flex flex-col bg-[#1e1e1e] overflow-hidden font-mono text-sm">
-        <div className="flex-1 overflow-y-auto p-4 md:p-8 scrollbar-thin scrollbar-thumb-gray-700">
+    <div className="h-full w-full flex flex-col bg-slate-900 overflow-hidden text-sm">
+        <div className="flex-1 overflow-y-auto p-4 md:p-8 scrollbar-thumb-gray-700">
             <div className="max-w-7xl mx-auto space-y-8 min-h-full flex flex-col pb-24">
                 
                 {/* Header */}
@@ -112,23 +112,23 @@ export const Jobs: React.FC = () => {
                         <h1 className="text-3xl font-bold text-white mb-2 flex items-center gap-3">
                             <Briefcase className="text-cyber-blue" size={32} /> Career Center
                         </h1>
-                        <p className="text-[#858585] text-sm">Find your next role in tech. Curated opportunities for developers.</p>
+                        <p className="text-slate-400 text-sm">Find your next role in tech. Curated opportunities for developers.</p>
                     </div>
-                    <button className="bg-[#252526] hover:bg-[#333] text-white px-4 py-2 rounded-lg border border-[#333] text-xs font-bold flex items-center gap-2 transition-colors">
+                    <button className="bg-slate-800/50 hover:bg-slate-800 text-white px-4 py-2 rounded-lg border border-slate-800 text-xs font-bold flex items-center gap-2 transition-colors">
                         <ExternalLink size={14} /> Post a Job
                     </button>
                 </div>
 
                 {/* Filters */}
-                <div className="flex flex-col md:flex-row gap-4 bg-[#252526] p-4 rounded-xl border border-[#333] shadow-lg items-center">
+                <div className="flex flex-col md:flex-row gap-4 bg-slate-800/50 p-4 rounded-xl border border-slate-800 shadow-lg items-center">
                     <div className="flex-1 relative group w-full">
-                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-[#555] group-focus-within:text-cyber-blue transition-colors" size={18} />
+                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 group-focus-within:text-cyber-blue transition-colors" size={18} />
                         <input 
                             type="text" 
                             placeholder="Search by role, company, or tech stack..." 
                             value={searchTerm}
                             onChange={(e) => setSearchTerm(e.target.value)}
-                            className="w-full bg-[#1e1e1e] border border-[#333] rounded-lg pl-10 pr-4 py-2.5 text-white text-sm focus:border-cyber-blue outline-none transition-all placeholder-[#555]"
+                            className="w-full bg-slate-900 border border-slate-800 rounded-lg pl-10 pr-4 py-2.5 text-white text-sm focus:border-cyber-blue outline-none transition-all placeholder-slate-500"
                         />
                     </div>
                     
@@ -140,7 +140,7 @@ export const Jobs: React.FC = () => {
                                 className={`px-4 py-2 rounded-lg text-xs font-bold whitespace-nowrap border transition-all ${
                                     activeType === type 
                                         ? 'bg-cyber-blue text-white border-cyber-blue' 
-                                        : 'bg-[#1e1e1e] text-[#858585] border-[#333] hover:border-[#555] hover:text-white'
+                                        : 'bg-slate-900 text-slate-400 border-slate-800 hover:border-slate-700 hover:text-white'
                                 }`}
                             >
                                 {type}
@@ -152,7 +152,7 @@ export const Jobs: React.FC = () => {
                 {/* Job Grid */}
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 flex-1 auto-rows-fr">
                     {filteredJobs.map(job => (
-                        <div key={job.id} className="bg-[#252526] border border-[#333] rounded-xl p-6 hover:border-cyber-blue hover:-translate-y-1 transition-all group relative overflow-hidden shadow-lg flex flex-col h-full">
+                        <div key={job.id} className="bg-slate-800/50 border border-slate-800 rounded-xl p-6 hover:border-cyber-blue hover:-translate-y-1 transition-all group relative overflow-hidden shadow-lg flex flex-col h-full">
                             <div className="absolute top-0 right-0 p-4 opacity-50">
                                 {job.type === 'Internship' && <GraduationCapIcon />}
                             </div>
@@ -163,40 +163,40 @@ export const Jobs: React.FC = () => {
                                 </div>
                                 <div>
                                     <h3 className="text-lg font-bold text-white group-hover:text-cyber-blue transition-colors line-clamp-1">{job.title}</h3>
-                                    <div className="text-sm text-[#ccc] font-medium flex items-center gap-1">
+                                    <div className="text-sm text-slate-300 font-medium flex items-center gap-1">
                                         <Building2 size={14} /> {job.company}
                                     </div>
                                 </div>
                             </div>
 
-                            <div className="flex flex-wrap gap-3 mb-6 text-xs text-[#858585]">
-                                <div className="flex items-center gap-1 bg-[#1e1e1e] px-2 py-1 rounded border border-[#333]">
+                            <div className="flex flex-wrap gap-3 mb-6 text-xs text-slate-400">
+                                <div className="flex items-center gap-1 bg-slate-900 px-2 py-1 rounded border border-slate-800">
                                     <MapPin size={12} /> {job.location}
                                 </div>
-                                <div className="flex items-center gap-1 bg-[#1e1e1e] px-2 py-1 rounded border border-[#333]">
+                                <div className="flex items-center gap-1 bg-slate-900 px-2 py-1 rounded border border-slate-800">
                                     <Clock size={12} /> {job.type}
                                 </div>
-                                <div className="flex items-center gap-1 bg-[#1e1e1e] px-2 py-1 rounded border border-[#333] text-green-400 border-green-900/30">
+                                <div className="flex items-center gap-1 bg-slate-900 px-2 py-1 rounded border border-slate-800 text-green-400 border-green-900/30">
                                     <DollarSign size={12} /> {job.salary}
                                 </div>
                             </div>
 
-                            <p className="text-[#858585] text-sm mb-6 flex-1 leading-relaxed">
+                            <p className="text-slate-400 text-sm mb-6 flex-1 leading-relaxed">
                                 {job.description}
                             </p>
 
-                            <div className="flex items-center justify-between mt-auto pt-4 border-t border-[#333]">
+                            <div className="flex items-center justify-between mt-auto pt-4 border-t border-slate-800">
                                 <div className="flex gap-2">
                                     {job.tags.slice(0, 3).map(tag => (
-                                        <span key={tag} className="text-[10px] bg-[#333] text-[#ccc] px-2 py-1 rounded-full border border-[#444]">
+                                        <span key={tag} className="text-[10px] bg-slate-800 text-slate-300 px-2 py-1 rounded-full border border-slate-700">
                                             {tag}
                                         </span>
                                     ))}
                                 </div>
-                                <div className="text-xs text-[#555] font-medium">{job.posted}</div>
+                                <div className="text-xs text-slate-500 font-medium">{job.posted}</div>
                             </div>
                             
-                            <div className="absolute bottom-0 left-0 w-full p-4 transform translate-y-full group-hover:translate-y-0 transition-transform bg-[#252526]/95 backdrop-blur-sm border-t border-[#333] flex justify-end">
+                            <div className="absolute bottom-0 left-0 w-full p-4 transform translate-y-full group-hover:translate-y-0 transition-transform bg-slate-800/95 backdrop-blur-sm border-t border-slate-800 flex justify-end">
                                  <button className="bg-cyber-blue hover:bg-blue-600 text-white px-6 py-2 rounded-lg font-bold text-xs shadow-lg flex items-center gap-2 transition-colors">
                                     Apply Now <ExternalLink size={14} />
                                  </button>
@@ -206,7 +206,7 @@ export const Jobs: React.FC = () => {
                 </div>
 
                 {filteredJobs.length === 0 && (
-                    <div className="text-center py-20 text-[#555] flex-1 flex flex-col justify-center">
+                    <div className="text-center py-20 text-slate-500 flex-1 flex flex-col justify-center">
                         <Search size={48} className="mx-auto mb-4 opacity-20" />
                         <p className="text-lg font-bold">No jobs found</p>
                         <p className="text-sm">Try adjusting your search terms or filters.</p>

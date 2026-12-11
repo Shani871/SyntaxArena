@@ -27,9 +27,7 @@ fi
 # Check for required API environment variables
 MISSING_KEYS=()
 [ -z "$NVIDIA_API_KEY" ] && MISSING_KEYS+=("NVIDIA_API_KEY")
-[ -z "$NVIDIA_RESUME_PARSER_KEY" ] && MISSING_KEYS+=("NVIDIA_RESUME_PARSER_KEY")
 [ -z "$GEMINI_API_KEY" ] && MISSING_KEYS+=("GEMINI_API_KEY")
-[ -z "$OPENAI_API_KEY" ] && MISSING_KEYS+=("OPENAI_API_KEY")
 
 # Firebase Frontend Keys (Required for build)
 [ -z "$VITE_FIREBASE_API_KEY" ] && MISSING_KEYS+=("VITE_FIREBASE_API_KEY")
@@ -59,7 +57,7 @@ gcloud run deploy $BACKEND_SERVICE \
   --platform managed \
   --region $REGION \
   --allow-unauthenticated \
-  --set-env-vars "NVIDIA_API_KEY=$NVIDIA_API_KEY,NVIDIA_RESUME_PARSER_KEY=$NVIDIA_RESUME_PARSER_KEY,GEMINI_API_KEY=$GEMINI_API_KEY,OPENAI_API_KEY=$OPENAI_API_KEY" \
+  --set-env-vars "NVIDIA_API_KEY=$NVIDIA_API_KEY,GEMINI_API_KEY=$GEMINI_API_KEY" \
   --port 8080
 
 # Get backend URL
@@ -72,10 +70,15 @@ echo "✅ Backend deployed at: $BACKEND_URL"
 
 # 5. Build and push Frontend
 echo "📦 Building and pushing Frontend..."
-# Use a temporary Dockerfile because gcloud builds submit expects 'Dockerfile' by default
+# gcloud builds submit expects 'Dockerfile', so swap in Dockerfile.frontend
+# temporarily and always restore the original root Dockerfile afterwards.
+mv Dockerfile Dockerfile.root.bak
+trap 'mv -f Dockerfile.root.bak Dockerfile' EXIT
 cp Dockerfile.frontend Dockerfile
 gcloud builds submit --tag gcr.io/$PROJECT_ID/$FRONTEND_SERVICE .
 rm Dockerfile
+mv Dockerfile.root.bak Dockerfile
+trap - EXIT
 
 # 6. Deploy Frontend
 echo "☁️ Deploying Frontend to Cloud Run..."

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Client, IMessage } from '@stomp/stompjs';
 import SockJS from 'sockjs-client/dist/sockjs';
 
@@ -12,176 +12,143 @@ export interface ArenaMessage {
 export interface UseArenaWebSocketOptions {
     playerId: string;
     onMessage?: (message: ArenaMessage) => void;
+    /** Session to report progress for when the hook is used inside an ongoing match. */
+    initialSessionId?: string | null;
 }
 
-export const useArenaWebSocket = ({ playerId, onMessage }: UseArenaWebSocketOptions) => {
+/**
+ * STOMP-over-SockJS connection to the arena backend. All server messages for
+ * this player arrive on `/topic/player/{playerId}`.
+ */
+export const useArenaWebSocket = ({ playerId, onMessage, initialSessionId = null }: UseArenaWebSocketOptions) => {
     const [connected, setConnected] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const clientRef = useRef<Client | null>(null);
-    const sessionIdRef = useRef<string | null>(null);
+    const sessionIdRef = useRef<string | null>(initialSessionId);
+    // True while this player waits in the matchmaking queue.
+    const queuedRef = useRef(false);
+    // Keep the latest callback without forcing a reconnect when it changes.
+    const onMessageRef = useRef(onMessage);
+    onMessageRef.current = onMessage;
 
-    // Connect to WebSocket
     const connect = useCallback(() => {
-        if (clientRef.current?.connected) {
+        if (clientRef.current?.active || !playerId) {
             return;
         }
 
         const client = new Client({
             webSocketFactory: () => new SockJS('/ws/arena'),
-            debug: (str) => {
-                console.log('[STOMP]', str);
-            },
             reconnectDelay: 5000,
-            heartbeatIncoming: 4000,
-            heartbeatOutgoing: 4000,
+            heartbeatIncoming: 10000,
+            heartbeatOutgoing: 10000,
         });
 
         client.onConnect = () => {
-            console.log('Connected to Arena WebSocket');
             setConnected(true);
             setError(null);
 
-            // Subscribe to player-specific messages
             client.subscribe(`/topic/player/${playerId}`, (message: IMessage) => {
                 try {
                     const parsed: ArenaMessage = JSON.parse(message.body);
-                    console.log('Received player message:', parsed);
-
-                    // Store session ID if match found
                     if (parsed.type === 'MATCH_FOUND' && parsed.sessionId) {
                         sessionIdRef.current = parsed.sessionId;
-                        // Subscribe to session topic
-                        client.subscribe(`/topic/arena/${parsed.sessionId}`, (sessionMsg: IMessage) => {
-                            try {
-                                const sessionParsed: ArenaMessage = JSON.parse(sessionMsg.body);
-                                console.log('Received session message:', sessionParsed);
-                                onMessage?.(sessionParsed);
-                            } catch (e) {
-                                console.error('Failed to parse session message:', e);
-                            }
-                        });
+                        queuedRef.current = false;
                     }
-
-                    onMessage?.(parsed);
-                } catch (e) {
-                    console.error('Failed to parse message:', e);
+                    onMessageRef.current?.(parsed);
+                } catch (parseError) {
+                    console.error('Failed to parse arena message', parseError);
                 }
             });
         };
 
-        client.onStompError = (frame) => {
-            console.error('STOMP error:', frame);
-            setError('Connection error');
+        client.onStompError = () => {
+            setError('Lost connection to the arena server.');
             setConnected(false);
         };
 
-        client.onDisconnect = () => {
-            console.log('Disconnected from Arena WebSocket');
+        client.onWebSocketClose = () => {
             setConnected(false);
+        };
+
+        client.onWebSocketError = () => {
+            setError('Unable to reach the arena server.');
         };
 
         client.activate();
         clientRef.current = client;
-    }, [playerId, onMessage]);
+    }, [playerId]);
 
-    // Disconnect
     const disconnect = useCallback(() => {
         if (clientRef.current) {
+            // Never leave a ghost entry in the queue when the page is closed or changed.
+            if (queuedRef.current && clientRef.current.connected) {
+                clientRef.current.publish({ destination: '/app/arena/leave', body: JSON.stringify({ playerId }) });
+            }
+            queuedRef.current = false;
             clientRef.current.deactivate();
             clientRef.current = null;
-            sessionIdRef.current = null;
             setConnected(false);
         }
+    }, [playerId]);
+
+    const publish = useCallback((destination: string, body: Record<string, unknown>) => {
+        if (!clientRef.current?.connected) {
+            return false;
+        }
+        clientRef.current.publish({ destination, body: JSON.stringify(body) });
+        return true;
     }, []);
 
-    // Join matchmaking queue
-    const joinQueue = useCallback((username: string, rating: number) => {
-        if (!clientRef.current?.connected) {
-            console.error('Not connected to WebSocket');
-            return;
-        }
+    const joinQueue = useCallback(
+        (username: string, rating: number) => {
+            const sent = publish('/app/arena/join', { playerId, username, rating });
+            queuedRef.current = sent;
+            return sent;
+        },
+        [playerId, publish],
+    );
 
-        clientRef.current.publish({
-            destination: '/app/arena/join',
-            body: JSON.stringify({
-                playerId,
-                username,
-                rating,
-            }),
-        });
-    }, [playerId]);
-
-    // Leave queue
     const leaveQueue = useCallback(() => {
-        if (!clientRef.current?.connected) {
-            return;
-        }
+        queuedRef.current = false;
+        return publish('/app/arena/leave', { playerId });
+    }, [playerId, publish]);
 
-        clientRef.current.publish({
-            destination: '/app/arena/leave',
-            body: JSON.stringify({ playerId }),
-        });
-    }, [playerId]);
-
-    // Send progress update
-    const sendProgress = useCallback((progress: number, testsPassed: number, totalTests: number) => {
-        if (!clientRef.current?.connected || !sessionIdRef.current) {
-            return;
-        }
-
-        clientRef.current.publish({
-            destination: '/app/arena/progress',
-            body: JSON.stringify({
+    const sendProgress = useCallback(
+        (progress: number, testsPassed: number, totalTests: number) => {
+            if (!sessionIdRef.current) return false;
+            return publish('/app/arena/progress', {
                 sessionId: sessionIdRef.current,
                 playerId,
                 progress,
                 testsPassed,
                 totalTests,
-            }),
-        });
-    }, [playerId]);
+            });
+        },
+        [playerId, publish],
+    );
 
-    // Submit solution
-    const submitSolution = useCallback((allPassed: boolean, testsPassed: number, totalTests: number) => {
-        if (!clientRef.current?.connected || !sessionIdRef.current) {
-            return;
-        }
-
-        clientRef.current.publish({
-            destination: '/app/arena/submit',
-            body: JSON.stringify({
+    const submitSolution = useCallback(
+        (allPassed: boolean, testsPassed: number, totalTests: number) => {
+            if (!sessionIdRef.current) return false;
+            return publish('/app/arena/submit', {
                 sessionId: sessionIdRef.current,
                 playerId,
                 allPassed,
                 testsPassed,
                 totalTests,
-            }),
-        });
-    }, [playerId]);
+            });
+        },
+        [playerId, publish],
+    );
 
-    // Handle timeout
     const sendTimeout = useCallback(() => {
-        if (!clientRef.current?.connected || !sessionIdRef.current) {
-            return;
-        }
+        if (!sessionIdRef.current) return false;
+        return publish('/app/arena/timeout', { sessionId: sessionIdRef.current });
+    }, [publish]);
 
-        clientRef.current.publish({
-            destination: '/app/arena/timeout',
-            body: JSON.stringify({
-                sessionId: sessionIdRef.current,
-            }),
-        });
-    }, []);
-
-    // Get current session ID
     const getSessionId = useCallback(() => sessionIdRef.current, []);
 
-    // Cleanup on unmount
-    useEffect(() => {
-        return () => {
-            disconnect();
-        };
-    }, [disconnect]);
+    useEffect(() => disconnect, [disconnect]);
 
     return {
         connected,

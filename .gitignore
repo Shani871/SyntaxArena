@@ -31,3 +31,10 @@ backend/target/
 *.jar.original
 gcloud_auth.txt
 deploy.bat
+
+# Local environment and credentials
+.env
+.env.*
+!.env.example
+*service-account*.json
+.claude/

@@ -5,198 +5,197 @@ import com.syntaxarena.backend.model.ArenaSession;
 import com.syntaxarena.backend.model.ArenaSession.SessionStatus;
 import com.syntaxarena.backend.model.QuestionRequest;
 import com.syntaxarena.backend.model.QuestionResponse;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
 
+/**
+ * In-memory matchmaking and battle state for the real-time arena.
+ */
 @Service
 public class ArenaService {
 
-    // Queue of players waiting for a match
-    private final ConcurrentLinkedQueue<ArenaPlayer> matchmakingQueue = new ConcurrentLinkedQueue<>();
+    private static final Logger log = LoggerFactory.getLogger(ArenaService.class);
+    /** Finished or abandoned sessions are dropped after this long. */
+    private static final long SESSION_RETENTION_MS = 60 * 60 * 1000L;
 
-    // Active sessions by sessionId
-    private final ConcurrentHashMap<String, ArenaSession> activeSessions = new ConcurrentHashMap<>();
+    private final Deque<ArenaPlayer> matchmakingQueue = new ArrayDeque<>();
+    private final Map<String, ArenaSession> activeSessions = new ConcurrentHashMap<>();
+    private final Map<String, String> playerSessionMap = new ConcurrentHashMap<>();
+    private final QuestionService questionService;
 
-    // Player to session mapping
-    private final ConcurrentHashMap<String, String> playerSessionMap = new ConcurrentHashMap<>();
+    public ArenaService(QuestionService questionService) {
+        this.questionService = questionService;
+    }
 
-    @Autowired
-    private QuestionService questionService;
-
-    /**
-     * Add a player to the matchmaking queue
-     */
-    public void joinQueue(ArenaPlayer player) {
-        // Remove if already in queue
+    /** Adds a player to the queue (re-joining moves them to the back). */
+    public synchronized int joinQueue(ArenaPlayer player) {
         matchmakingQueue.removeIf(p -> p.getPlayerId().equals(player.getPlayerId()));
-        matchmakingQueue.add(player);
-        System.out.println("Player " + player.getUsername() + " joined queue. Queue size: " + matchmakingQueue.size());
+        matchmakingQueue.addLast(player);
+        log.info("Player {} joined queue (size {})", player.getUsername(), matchmakingQueue.size());
+        return matchmakingQueue.size();
     }
 
-    /**
-     * Remove a player from the matchmaking queue
-     */
-    public void leaveQueue(String playerId) {
+    public synchronized void leaveQueue(String playerId) {
         matchmakingQueue.removeIf(p -> p.getPlayerId().equals(playerId));
-        System.out.println("Player " + playerId + " left queue. Queue size: " + matchmakingQueue.size());
     }
 
     /**
-     * Attempt to match two players from the queue
-     * Returns a new ArenaSession if match found, null otherwise
+     * Pairs the first two queued players. The problem is generated outside the
+     * queue lock so a slow AI call never blocks other players joining.
+     *
+     * @return the new session, or {@code null} when fewer than two players wait
      */
     public ArenaSession attemptMatch() {
-        if (matchmakingQueue.size() < 2) {
-            return null;
+        purgeStaleSessions();
+
+        ArenaPlayer player1;
+        ArenaPlayer player2;
+        synchronized (this) {
+            if (matchmakingQueue.size() < 2) {
+                return null;
+            }
+            player1 = matchmakingQueue.pollFirst();
+            player2 = matchmakingQueue.pollFirst();
         }
 
-        // Simple FIFO matching - take first two players
-        ArenaPlayer player1 = matchmakingQueue.poll();
-        ArenaPlayer player2 = matchmakingQueue.poll();
-
-        if (player1 == null || player2 == null) {
-            // Put back if we couldn't get both
-            if (player1 != null)
-                matchmakingQueue.add(player1);
-            if (player2 != null)
-                matchmakingQueue.add(player2);
-            return null;
-        }
-
-        // Generate a problem for this session
         QuestionRequest questionRequest = new QuestionRequest();
         questionRequest.setTopic("Arrays");
         questionRequest.setDifficulty("Medium");
         questionRequest.setLanguage("java");
-        QuestionResponse problem = questionService.generateQuestion(questionRequest); // Create session
-        String sessionId = UUID.randomUUID().toString();
-        ArenaSession session = new ArenaSession(
-                sessionId,
-                "gen_" + System.currentTimeMillis(),
-                problem.getTitle(),
-                problem.getDescription(),
-                "Medium");
+        QuestionResponse problem = questionService.generateQuestion(questionRequest);
 
+        String sessionId = UUID.randomUUID().toString();
+        ArenaSession session = new ArenaSession(sessionId, "gen_" + System.currentTimeMillis(),
+                problem.getTitle(), problem.getDescription(), "Medium");
+        session.setStarterCode(problem.getStarterCode());
+        session.setExamples(problem.getExamples());
         session.addPlayer(player1);
         session.addPlayer(player2);
         session.setStatus(SessionStatus.ACTIVE);
         session.setStartTime(System.currentTimeMillis());
 
-        // Store session
         activeSessions.put(sessionId, session);
         playerSessionMap.put(player1.getPlayerId(), sessionId);
         playerSessionMap.put(player2.getPlayerId(), sessionId);
 
-        System.out.println("Match found! Session: " + sessionId + " Players: " +
-                player1.getUsername() + " vs " + player2.getUsername());
-
+        log.info("Match found: session {} ({} vs {})", sessionId, player1.getUsername(), player2.getUsername());
         return session;
     }
 
-    /**
-     * Get session by ID
-     */
     public ArenaSession getSession(String sessionId) {
-        return activeSessions.get(sessionId);
+        return sessionId == null ? null : activeSessions.get(sessionId);
     }
 
-    /**
-     * Get session by player ID
-     */
     public ArenaSession getSessionByPlayer(String playerId) {
         String sessionId = playerSessionMap.get(playerId);
         return sessionId != null ? activeSessions.get(sessionId) : null;
     }
 
-    /**
-     * Update player progress in a session
-     */
     public void updateProgress(String sessionId, String playerId, int progress, int testsPassed, int totalTests) {
         ArenaSession session = activeSessions.get(sessionId);
-        if (session == null)
+        if (session == null || session.getStatus() != SessionStatus.ACTIVE) {
             return;
-
-        for (ArenaPlayer player : session.getPlayers()) {
-            if (player.getPlayerId().equals(playerId)) {
-                player.setProgress(progress);
-                player.setTestsPassed(testsPassed);
-                player.setTotalTests(totalTests);
-                break;
+        }
+        synchronized (session) {
+            for (ArenaPlayer player : session.getPlayers()) {
+                if (player.getPlayerId().equals(playerId)) {
+                    player.setProgress(clamp(progress));
+                    player.setTestsPassed(Math.max(0, testsPassed));
+                    player.setTotalTests(Math.max(0, totalTests));
+                    break;
+                }
             }
         }
     }
 
     /**
-     * Handle solution submission
-     * Returns true if the player won (all tests passed)
+     * Records a submission.
+     *
+     * @return true when this submission won the session
      */
     public boolean submitSolution(String sessionId, String playerId, boolean allPassed, int testsPassed,
             int totalTests) {
         ArenaSession session = activeSessions.get(sessionId);
-        if (session == null || session.getStatus() != SessionStatus.ACTIVE) {
+        if (session == null) {
             return false;
         }
+        // Lock the session so two simultaneous winning submissions cannot both win.
+        synchronized (session) {
+            if (session.getStatus() != SessionStatus.ACTIVE) {
+                return false;
+            }
+            for (ArenaPlayer player : session.getPlayers()) {
+                if (player.getPlayerId().equals(playerId)) {
+                    player.setSubmitted(true);
+                    player.setSubmitTime(System.currentTimeMillis());
+                    player.setTestsPassed(Math.max(0, testsPassed));
+                    player.setTotalTests(Math.max(0, totalTests));
+                    player.setProgress(allPassed ? 100 : clamp(testsPassed * 100 / Math.max(totalTests, 1)));
 
-        for (ArenaPlayer player : session.getPlayers()) {
-            if (player.getPlayerId().equals(playerId)) {
-                player.setSubmitted(true);
-                player.setSubmitTime(System.currentTimeMillis());
-                player.setTestsPassed(testsPassed);
-                player.setTotalTests(totalTests);
-                player.setProgress(allPassed ? 100 : (testsPassed * 100 / Math.max(totalTests, 1)));
-
-                if (allPassed) {
-                    // This player wins!
-                    session.setWinnerId(playerId);
-                    session.setStatus(SessionStatus.COMPLETED);
-                    return true;
+                    if (allPassed) {
+                        session.setWinnerId(playerId);
+                        session.setStatus(SessionStatus.COMPLETED);
+                        return true;
+                    }
+                    break;
                 }
-                break;
             }
         }
-
         return false;
     }
 
     /**
-     * End a session (due to timeout or other reasons)
+     * Ends a session; returns false if it was already finished.
      */
-    public void endSession(String sessionId, String winnerId) {
+    public boolean endSession(String sessionId, String winnerId) {
         ArenaSession session = activeSessions.get(sessionId);
-        if (session == null)
-            return;
-
-        session.setStatus(SessionStatus.COMPLETED);
-        session.setWinnerId(winnerId);
+        if (session == null) {
+            return false;
+        }
+        synchronized (session) {
+            if (session.getStatus() == SessionStatus.COMPLETED) {
+                return false;
+            }
+            session.setStatus(SessionStatus.COMPLETED);
+            session.setWinnerId(winnerId);
+            return true;
+        }
     }
 
-    /**
-     * Clean up session resources
-     */
     public void cleanupSession(String sessionId) {
         ArenaSession session = activeSessions.remove(sessionId);
         if (session != null) {
             for (ArenaPlayer player : session.getPlayers()) {
-                playerSessionMap.remove(player.getPlayerId());
+                playerSessionMap.remove(player.getPlayerId(), sessionId);
             }
         }
     }
 
-    /**
-     * Get queue size
-     */
-    public int getQueueSize() {
+    public synchronized int getQueueSize() {
         return matchmakingQueue.size();
     }
 
-    /**
-     * Check if player is in queue
-     */
-    public boolean isInQueue(String playerId) {
+    public synchronized boolean isInQueue(String playerId) {
         return matchmakingQueue.stream().anyMatch(p -> p.getPlayerId().equals(playerId));
+    }
+
+    private void purgeStaleSessions() {
+        long cutoff = System.currentTimeMillis() - SESSION_RETENTION_MS;
+        activeSessions.values().stream()
+                .filter(session -> session.getStartTime() < cutoff)
+                .map(ArenaSession::getSessionId)
+                .toList()
+                .forEach(this::cleanupSession);
+    }
+
+    private static int clamp(int progress) {
+        return Math.max(0, Math.min(100, progress));
     }
 }

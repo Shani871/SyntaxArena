@@ -5,24 +5,26 @@ import com.syntaxarena.backend.model.ExecutionFlowResponse;
 import com.syntaxarena.backend.model.ConceptRequest;
 import com.syntaxarena.backend.model.ConceptResponse;
 import com.syntaxarena.backend.service.NvidiaVisualizerService;
-import org.springframework.beans.factory.annotation.Autowired;
+import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequestMapping("/api")
-@CrossOrigin(origins = "*")
 public class VisualizerController {
 
-    @Autowired
-    private NvidiaVisualizerService nvidiaVisualizerService;
+    private final NvidiaVisualizerService nvidiaVisualizerService;
+
+    public VisualizerController(NvidiaVisualizerService nvidiaVisualizerService) {
+        this.nvidiaVisualizerService = nvidiaVisualizerService;
+    }
 
     @PostMapping("/visualize-execution")
-    public ExecutionFlowResponse visualizeExecution(@RequestBody ExecutionFlowRequest request) {
+    public ExecutionFlowResponse visualizeExecution(@Valid @RequestBody ExecutionFlowRequest request) {
         return nvidiaVisualizerService.visualizeExecution(request);
     }
 
     @PostMapping("/simplify-concept")
-    public ConceptResponse simplifyConcept(@RequestBody ConceptRequest request) {
+    public ConceptResponse simplifyConcept(@Valid @RequestBody ConceptRequest request) {
         return nvidiaVisualizerService.simplifyConcept(request);
     }
 }

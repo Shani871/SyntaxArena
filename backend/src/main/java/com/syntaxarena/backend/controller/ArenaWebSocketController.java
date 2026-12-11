@@ -5,7 +5,8 @@ import com.syntaxarena.backend.model.ArenaMessage.MessageType;
 import com.syntaxarena.backend.model.ArenaPlayer;
 import com.syntaxarena.backend.model.ArenaSession;
 import com.syntaxarena.backend.service.ArenaService;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.messaging.handler.annotation.MessageMapping;
 import org.springframework.messaging.handler.annotation.Payload;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
@@ -17,214 +18,169 @@ import java.util.Map;
 @Controller
 public class ArenaWebSocketController {
 
-    @Autowired
-    private ArenaService arenaService;
+    private static final Logger log = LoggerFactory.getLogger(ArenaWebSocketController.class);
+    /** Clients may report a timeout slightly early because of clock drift. */
+    private static final int TIMEOUT_GRACE_SECONDS = 5;
 
-    @Autowired
-    private SimpMessagingTemplate messagingTemplate;
+    private final ArenaService arenaService;
+    private final SimpMessagingTemplate messagingTemplate;
 
-    /**
-     * Handle player joining the matchmaking queue
-     */
+    public ArenaWebSocketController(ArenaService arenaService, SimpMessagingTemplate messagingTemplate) {
+        this.arenaService = arenaService;
+        this.messagingTemplate = messagingTemplate;
+    }
+
     @MessageMapping("/arena/join")
     public void joinQueue(@Payload ArenaPlayer player) {
-        System.out.println("Player joining queue: " + player.getUsername());
+        if (player == null || isBlank(player.getPlayerId())) {
+            return;
+        }
+        if (isBlank(player.getUsername())) {
+            player.setUsername("Player");
+        }
 
-        arenaService.joinQueue(player);
+        int queueSize = arenaService.joinQueue(player);
+        sendToPlayer(player.getPlayerId(), new ArenaMessage(MessageType.JOIN_QUEUE, null, player.getPlayerId(),
+                Map.of("queuePosition", queueSize, "status", "SEARCHING")));
 
-        // Attempt to find a match
         ArenaSession session = arenaService.attemptMatch();
-
         if (session != null) {
-            // Match found! Notify both players
-            ArenaMessage matchMessage = new ArenaMessage(
-                    MessageType.MATCH_FOUND,
-                    session.getSessionId(),
-                    null,
-                    session);
-
-            // Broadcast to the session topic
-            messagingTemplate.convertAndSend(
-                    "/topic/arena/" + session.getSessionId(),
-                    matchMessage);
-
-            // Also send directly to each player
+            ArenaMessage matchMessage = new ArenaMessage(MessageType.MATCH_FOUND, session.getSessionId(), null, session);
             for (ArenaPlayer p : session.getPlayers()) {
-                messagingTemplate.convertAndSend(
-                        "/topic/player/" + p.getPlayerId(),
-                        matchMessage);
+                sendToPlayer(p.getPlayerId(), matchMessage);
             }
-
-            System.out.println("Match notification sent for session: " + session.getSessionId());
-        } else {
-            // No match yet, notify player they're in queue
-            ArenaMessage queueMessage = new ArenaMessage(
-                    MessageType.JOIN_QUEUE,
-                    null,
-                    player.getPlayerId(),
-                    Map.of("queuePosition", arenaService.getQueueSize(), "status", "SEARCHING"));
-
-            messagingTemplate.convertAndSend(
-                    "/topic/player/" + player.getPlayerId(),
-                    queueMessage);
         }
     }
 
-    /**
-     * Handle player leaving the queue
-     */
     @MessageMapping("/arena/leave")
-    public void leaveQueue(@Payload Map<String, String> payload) {
-        String playerId = payload.get("playerId");
-        System.out.println("Player leaving queue: " + playerId);
-
+    public void leaveQueue(@Payload Map<String, Object> payload) {
+        String playerId = string(payload, "playerId");
+        if (isBlank(playerId)) {
+            return;
+        }
         arenaService.leaveQueue(playerId);
-
-        ArenaMessage leaveMessage = new ArenaMessage(
-                MessageType.LEAVE_QUEUE,
-                null,
-                playerId,
-                Map.of("status", "LEFT_QUEUE"));
-
-        messagingTemplate.convertAndSend(
-                "/topic/player/" + playerId,
-                leaveMessage);
+        sendToPlayer(playerId, new ArenaMessage(MessageType.LEAVE_QUEUE, null, playerId, Map.of("status", "LEFT_QUEUE")));
     }
 
-    /**
-     * Handle progress updates during battle
-     */
     @MessageMapping("/arena/progress")
     public void updateProgress(@Payload Map<String, Object> payload) {
-        String sessionId = (String) payload.get("sessionId");
-        String playerId = (String) payload.get("playerId");
-        int progress = (int) payload.get("progress");
-        int testsPassed = payload.containsKey("testsPassed") ? (int) payload.get("testsPassed") : 0;
-        int totalTests = payload.containsKey("totalTests") ? (int) payload.get("totalTests") : 0;
+        String sessionId = string(payload, "sessionId");
+        String playerId = string(payload, "playerId");
+        ArenaSession session = arenaService.getSession(sessionId);
+        if (session == null || !session.hasPlayer(playerId)) {
+            return;
+        }
 
-        // Update in service
+        int progress = integer(payload, "progress");
+        int testsPassed = integer(payload, "testsPassed");
+        int totalTests = integer(payload, "totalTests");
         arenaService.updateProgress(sessionId, playerId, progress, testsPassed, totalTests);
 
-        // Get session and notify opponent
-        ArenaSession session = arenaService.getSession(sessionId);
-        if (session != null) {
-            ArenaPlayer opponent = session.getOpponent(playerId);
-            if (opponent != null) {
-                Map<String, Object> progressData = new HashMap<>();
-                progressData.put("opponentProgress", progress);
-                progressData.put("opponentTestsPassed", testsPassed);
-                progressData.put("opponentTotalTests", totalTests);
-
-                ArenaMessage progressMessage = new ArenaMessage(
-                        MessageType.OPPONENT_PROGRESS,
-                        sessionId,
-                        playerId,
-                        progressData);
-
-                // Send to opponent
-                messagingTemplate.convertAndSend(
-                        "/topic/player/" + opponent.getPlayerId(),
-                        progressMessage);
-            }
+        ArenaPlayer opponent = session.getOpponent(playerId);
+        if (opponent != null) {
+            Map<String, Object> data = new HashMap<>();
+            data.put("opponentProgress", progress);
+            data.put("opponentTestsPassed", testsPassed);
+            data.put("opponentTotalTests", totalTests);
+            sendToPlayer(opponent.getPlayerId(), new ArenaMessage(MessageType.OPPONENT_PROGRESS, sessionId, playerId, data));
         }
     }
 
-    /**
-     * Handle solution submission
-     */
     @MessageMapping("/arena/submit")
     public void submitSolution(@Payload Map<String, Object> payload) {
-        String sessionId = (String) payload.get("sessionId");
-        String playerId = (String) payload.get("playerId");
-        boolean allPassed = (boolean) payload.get("allPassed");
-        int testsPassed = (int) payload.get("testsPassed");
-        int totalTests = (int) payload.get("totalTests");
-
-        boolean isWinner = arenaService.submitSolution(sessionId, playerId, allPassed, testsPassed, totalTests);
-
+        String sessionId = string(payload, "sessionId");
+        String playerId = string(payload, "playerId");
         ArenaSession session = arenaService.getSession(sessionId);
-        if (session == null)
+        if (session == null || !session.hasPlayer(playerId)) {
             return;
+        }
 
-        if (isWinner) {
-            // Game over - this player wins!
-            Map<String, Object> endData = new HashMap<>();
-            endData.put("winnerId", playerId);
-            endData.put("reason", "SOLVED");
+        boolean allPassed = Boolean.TRUE.equals(payload.get("allPassed"));
+        int testsPassed = integer(payload, "testsPassed");
+        int totalTests = integer(payload, "totalTests");
 
-            ArenaMessage endMessage = new ArenaMessage(
-                    MessageType.GAME_END,
-                    sessionId,
-                    playerId,
-                    endData);
+        if (arenaService.submitSolution(sessionId, playerId, allPassed, testsPassed, totalTests)) {
+            endGame(session, playerId, "SOLVED");
+            return;
+        }
 
-            // Notify all players in session
-            messagingTemplate.convertAndSend(
-                    "/topic/arena/" + sessionId,
-                    endMessage);
-
-            System.out.println("Game ended! Winner: " + playerId);
-        } else {
-            // Notify opponent of submission attempt
-            ArenaPlayer opponent = session.getOpponent(playerId);
-            if (opponent != null) {
-                Map<String, Object> submitData = new HashMap<>();
-                submitData.put("opponentSubmitted", true);
-                submitData.put("opponentTestsPassed", testsPassed);
-                submitData.put("opponentTotalTests", totalTests);
-
-                ArenaMessage submitMessage = new ArenaMessage(
-                        MessageType.OPPONENT_PROGRESS,
-                        sessionId,
-                        playerId,
-                        submitData);
-
-                messagingTemplate.convertAndSend(
-                        "/topic/player/" + opponent.getPlayerId(),
-                        submitMessage);
-            }
+        ArenaPlayer opponent = session.getOpponent(playerId);
+        if (opponent != null) {
+            Map<String, Object> data = new HashMap<>();
+            data.put("opponentSubmitted", true);
+            data.put("opponentProgress", totalTests > 0 ? testsPassed * 100 / totalTests : 0);
+            data.put("opponentTestsPassed", testsPassed);
+            data.put("opponentTotalTests", totalTests);
+            sendToPlayer(opponent.getPlayerId(), new ArenaMessage(MessageType.OPPONENT_PROGRESS, sessionId, playerId, data));
         }
     }
 
-    /**
-     * Handle timeout
-     */
     @MessageMapping("/arena/timeout")
-    public void handleTimeout(@Payload Map<String, String> payload) {
-        String sessionId = payload.get("sessionId");
-
-        ArenaSession session = arenaService.getSession(sessionId);
-        if (session == null)
+    public void handleTimeout(@Payload Map<String, Object> payload) {
+        ArenaSession session = arenaService.getSession(string(payload, "sessionId"));
+        if (session == null) {
             return;
-
-        // Determine winner based on progress
-        ArenaPlayer winner = null;
-        int maxProgress = -1;
-
-        for (ArenaPlayer player : session.getPlayers()) {
-            if (player.getProgress() > maxProgress) {
-                maxProgress = player.getProgress();
-                winner = player;
-            }
+        }
+        // Ignore premature timeout claims; only the server clock decides.
+        if (session.getRemainingSeconds() > TIMEOUT_GRACE_SECONDS) {
+            return;
         }
 
-        String winnerId = winner != null ? winner.getPlayerId() : null;
-        arenaService.endSession(sessionId, winnerId);
+        ArenaPlayer leader = null;
+        boolean tie = false;
+        for (ArenaPlayer player : session.getPlayers()) {
+            if (leader == null || player.getProgress() > leader.getProgress()) {
+                leader = player;
+                tie = false;
+            } else if (player.getProgress() == leader.getProgress()) {
+                tie = true;
+            }
+        }
+        String winnerId = leader == null || tie ? null : leader.getPlayerId();
 
-        Map<String, Object> endData = new HashMap<>();
-        endData.put("winnerId", winnerId);
-        endData.put("reason", "TIMEOUT");
+        if (arenaService.endSession(session.getSessionId(), winnerId)) {
+            endGame(session, winnerId, "TIMEOUT");
+        }
+    }
 
-        ArenaMessage endMessage = new ArenaMessage(
-                MessageType.GAME_END,
-                sessionId,
-                null,
-                endData);
+    private void endGame(ArenaSession session, String winnerId, String reason) {
+        Map<String, Object> data = new HashMap<>();
+        data.put("winnerId", winnerId);
+        data.put("reason", reason);
+        ArenaMessage endMessage = new ArenaMessage(MessageType.GAME_END, session.getSessionId(), winnerId, data);
 
-        messagingTemplate.convertAndSend(
-                "/topic/arena/" + sessionId,
-                endMessage);
+        for (ArenaPlayer player : session.getPlayers()) {
+            sendToPlayer(player.getPlayerId(), endMessage);
+        }
+        arenaService.cleanupSession(session.getSessionId());
+        log.info("Session {} ended ({}), winner: {}", session.getSessionId(), reason, winnerId);
+    }
 
-        System.out.println("Game ended due to timeout! Winner: " + winnerId);
+    private void sendToPlayer(String playerId, ArenaMessage message) {
+        messagingTemplate.convertAndSend("/topic/player/" + playerId, message);
+    }
+
+    private static String string(Map<String, Object> payload, String key) {
+        Object value = payload == null ? null : payload.get(key);
+        return value == null ? null : value.toString();
+    }
+
+    private static int integer(Map<String, Object> payload, String key) {
+        Object value = payload == null ? null : payload.get(key);
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
+        if (value instanceof String text) {
+            try {
+                return Integer.parseInt(text.trim());
+            } catch (NumberFormatException ignored) {
+                return 0;
+            }
+        }
+        return 0;
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 }

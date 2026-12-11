@@ -9,6 +9,8 @@ public class ArenaSession {
     private String problemDescription;
     private String problemTitle;
     private String difficulty;
+    private String starterCode;
+    private List<String> examples;
     private List<ArenaPlayer> players;
     private long startTime;
     private int durationSeconds;
@@ -38,6 +40,34 @@ public class ArenaSession {
     }
 
     // Getters and Setters
+    public String getStarterCode() {
+        return starterCode;
+    }
+
+    public void setStarterCode(String starterCode) {
+        this.starterCode = starterCode;
+    }
+
+    public List<String> getExamples() {
+        return examples;
+    }
+
+    public void setExamples(List<String> examples) {
+        this.examples = examples;
+    }
+
+    public int getRemainingSeconds() {
+        if (startTime <= 0) {
+            return durationSeconds;
+        }
+        long elapsed = (System.currentTimeMillis() - startTime) / 1000;
+        return (int) Math.max(0, durationSeconds - elapsed);
+    }
+
+    public boolean hasPlayer(String playerId) {
+        return playerId != null && players.stream().anyMatch(p -> playerId.equals(p.getPlayerId()));
+    }
+
     public String getSessionId() {
         return sessionId;
     }

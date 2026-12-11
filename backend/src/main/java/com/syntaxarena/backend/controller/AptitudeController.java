@@ -3,19 +3,21 @@ package com.syntaxarena.backend.controller;
 import com.syntaxarena.backend.model.AptitudeRequest;
 import com.syntaxarena.backend.model.AptitudeResponse;
 import com.syntaxarena.backend.service.AptitudeService;
-import org.springframework.beans.factory.annotation.Autowired;
+import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequestMapping("/api")
-@CrossOrigin(origins = "*")
 public class AptitudeController {
 
-    @Autowired
-    private AptitudeService aptitudeService;
+    private final AptitudeService aptitudeService;
+
+    public AptitudeController(AptitudeService aptitudeService) {
+        this.aptitudeService = aptitudeService;
+    }
 
     @PostMapping("/generate-aptitude")
-    public AptitudeResponse generateAptitude(@RequestBody AptitudeRequest request) {
+    public AptitudeResponse generateAptitude(@Valid @RequestBody AptitudeRequest request) {
         return aptitudeService.generateQuestions(request);
     }
 }

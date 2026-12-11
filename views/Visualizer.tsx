@@ -2,13 +2,20 @@ import React, { useState } from 'react';
 import { Box, Cpu, Languages, RefreshCcw, PlayCircle, BookOpen, Share2, FileCode, FileText, Check, ChevronRight, ChevronLeft, PauseCircle, Square, Play } from 'lucide-react';
 import { CodeEditor } from '../components/CodeEditor';
 import { generateApiDiagram } from '../services/geminiService';
-import { apiService } from '../services/apiService';
-import { useAuth } from '../components/AuthContext';
+import { apiService, getErrorMessage } from '../services/apiService';
 import { VisualizerStep } from '../types';
 import { readStorage, storageKeys, writeStorage } from '../utils/storage';
 
+/** The execution visualizer accepts free-form code; infer its language for the backend prompt. */
+const detectCodeLanguage = (source: string): string => {
+  if (/\b(public\s+class|System\.out\.|public\s+static\s+void)\b/.test(source)) return 'java';
+  if (/^\s*(def |import |from \S+ import )/m.test(source) || /\bprint\(/.test(source) && !/console\.log/.test(source)) return 'python';
+  return 'javascript';
+};
+
+const CODE_FILENAMES: Record<string, string> = { java: 'Main.java', python: 'main.py', javascript: 'script.js' };
+
 export const Visualizer: React.FC = () => {
-  const { user } = useAuth();
   const [activeTab, setActiveTab] = useState<'EXECUTION' | 'STORY' | 'DIAGRAM' | 'CONCEPT'>('EXECUTION');
 
   // Execution State
@@ -20,6 +27,8 @@ export const Visualizer: React.FC = () => {
   const [currentStepIndex, setCurrentStepIndex] = useState(-1);
   const [loading, setLoading] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [visualizeError, setVisualizeError] = useState<string | null>(null);
+  const codeLanguage = React.useMemo(() => detectCodeLanguage(code), [code]);
 
   // Timer State
   const [timer, setTimer] = useState(0);
@@ -81,49 +90,23 @@ export const Visualizer: React.FC = () => {
 
   const handleVisualize = async () => {
     setLoading(true);
+    setVisualizeError(null);
+    setIsPlaying(false);
     try {
-      const token = await user?.getIdToken();
-      const result = await apiService.visualizeExecution(code, language, token);
-      if (result) {
-        if (Array.isArray(result)) {
-          setSteps(result as any);
-          setCurrentStepIndex(0); // Start at step 0
-        } else if (typeof result === 'string') {
-          // Fallback: Parse the AI response into individual steps if it's a string
-          const stepMatches = (result as string).match(/\*\*Step \d+[^*]*\*\*[^*]*/g) || [];
-
-          if (stepMatches.length > 0) {
-            const parsedSteps = stepMatches.map((stepText, index) => {
-              const lineMatch = stepText.match(/Line (\d+)/i);
-              const line = lineMatch ? parseInt(lineMatch[1]) : null;
-              let description = stepText
-                .replace(/\*\*Step \d+[^:]*:\*\*/g, '')
-                .replace(/\*\*/g, '')
-                .trim();
-              return {
-                step: index + 1,
-                description: description,
-                line: line,
-                changedVariables: {}
-              };
-            });
-            setSteps(parsedSteps);
-            setCurrentStepIndex(0);
-          } else {
-            const lines = (result as string).split('\n').filter(l => l.trim());
-            const parsedSteps = lines.map((line, index) => ({
-              step: index + 1,
-              description: line.replace(/^[\d+\.\-\*]\s*/, '').replace(/\*\*/g, ''),
-              line: null,
-              changedVariables: {}
-            }));
-            setSteps(parsedSteps.length > 0 ? parsedSteps : [{ step: 1, description: result as string, line: null, changedVariables: {} }]);
-            setCurrentStepIndex(0);
-          }
-        }
-      }
+      const result = await apiService.visualizeExecution(code, codeLanguage);
+      setSteps(
+        result.map((step, index) => ({
+          step: step.step || index + 1,
+          description: step.description,
+          line: step.line ?? null,
+          changedVariables: step.variables ?? {},
+        })),
+      );
+      setCurrentStepIndex(0);
     } catch (error) {
-      console.error("Visualization error:", error);
+      setSteps([]);
+      setCurrentStepIndex(-1);
+      setVisualizeError(getErrorMessage(error, 'Could not visualize this code. Please try again.'));
     } finally {
       setLoading(false);
     }
@@ -132,11 +115,10 @@ export const Visualizer: React.FC = () => {
   const handleExplainConcept = async () => {
     setContentLoading(true);
     try {
-      const token = await user?.getIdToken();
-      const result = await apiService.simplifyConcept(concept, language, difficulty, token);
-      setOutputContent(result || "Error generating explanation.");
+      const result = await apiService.simplifyConcept(concept, language, difficulty);
+      setOutputContent(result || 'No explanation was returned. Please try again.');
     } catch (error) {
-      console.error("Concept explanation error:", error);
+      setOutputContent(getErrorMessage(error, 'Could not generate an explanation.'));
     } finally {
       setContentLoading(false);
     }
@@ -145,11 +127,10 @@ export const Visualizer: React.FC = () => {
   const handleGenerateStory = async () => {
     setContentLoading(true);
     try {
-      const token = await user?.getIdToken();
-      const result = await apiService.generateCodeStory(storyCode, language, token);
-      setOutputContent(result || "Error generating story.");
+      const result = await apiService.generateCodeStory(storyCode, language);
+      setOutputContent(result || 'No story was returned. Please try again.');
     } catch (error) {
-      console.error("Story generation error:", error);
+      setOutputContent(getErrorMessage(error, 'Could not generate a story.'));
     } finally {
       setContentLoading(false);
     }
@@ -219,31 +200,31 @@ export const Visualizer: React.FC = () => {
   const hasContent = activeTab === 'EXECUTION' ? steps.length > 0 : !!outputContent;
 
   return (
-    <div className="h-full bg-[#1e1e1e] flex flex-col overflow-hidden font-mono text-sm">
+    <div className="h-full bg-slate-900 flex flex-col overflow-hidden text-sm">
 
       {/* Header Tabs */}
-      <div className="flex border-b border-[#333] bg-[#252526] overflow-x-auto">
+      <div className="flex border-b border-slate-800 bg-slate-800/50 overflow-x-auto">
         <button
           onClick={() => setActiveTab('EXECUTION')}
-          className={`px-4 py-3 flex items-center gap-2 text-xs font-bold whitespace-nowrap ${activeTab === 'EXECUTION' ? 'bg-[#1e1e1e] text-white border-t-2 border-t-cyber-purple' : 'text-[#858585] hover:bg-[#2a2d2e]'}`}
+          className={`px-4 py-3 flex items-center gap-2 text-xs font-bold whitespace-nowrap ${activeTab === 'EXECUTION' ? 'bg-slate-900 text-white border-t-2 border-t-cyber-purple' : 'text-slate-400 hover:bg-slate-800/50'}`}
         >
           <Cpu size={14} /> Execution Flow
         </button>
         <button
           onClick={() => setActiveTab('STORY')}
-          className={`px-4 py-3 flex items-center gap-2 text-xs font-bold whitespace-nowrap ${activeTab === 'STORY' ? 'bg-[#1e1e1e] text-white border-t-2 border-t-cyber-neon' : 'text-[#858585] hover:bg-[#2a2d2e]'}`}
+          className={`px-4 py-3 flex items-center gap-2 text-xs font-bold whitespace-nowrap ${activeTab === 'STORY' ? 'bg-slate-900 text-white border-t-2 border-t-cyber-neon' : 'text-slate-400 hover:bg-slate-800/50'}`}
         >
           <BookOpen size={14} /> Code Story
         </button>
         <button
           onClick={() => setActiveTab('DIAGRAM')}
-          className={`px-4 py-3 flex items-center gap-2 text-xs font-bold whitespace-nowrap ${activeTab === 'DIAGRAM' ? 'bg-[#1e1e1e] text-white border-t-2 border-t-cyber-blue' : 'text-[#858585] hover:bg-[#2a2d2e]'}`}
+          className={`px-4 py-3 flex items-center gap-2 text-xs font-bold whitespace-nowrap ${activeTab === 'DIAGRAM' ? 'bg-slate-900 text-white border-t-2 border-t-cyber-blue' : 'text-slate-400 hover:bg-slate-800/50'}`}
         >
           <Share2 size={14} /> API Visualizer
         </button>
         <button
           onClick={() => setActiveTab('CONCEPT')}
-          className={`px-4 py-3 flex items-center gap-2 text-xs font-bold whitespace-nowrap ${activeTab === 'CONCEPT' ? 'bg-[#1e1e1e] text-white border-t-2 border-t-cyber-danger' : 'text-[#858585] hover:bg-[#2a2d2e]'}`}
+          className={`px-4 py-3 flex items-center gap-2 text-xs font-bold whitespace-nowrap ${activeTab === 'CONCEPT' ? 'bg-slate-900 text-white border-t-2 border-t-cyber-danger' : 'text-slate-400 hover:bg-slate-800/50'}`}
         >
           <Languages size={14} /> Concept Simplifier
         </button>
@@ -254,21 +235,21 @@ export const Visualizer: React.FC = () => {
         {/* EXECUTION MODE */}
         {activeTab === 'EXECUTION' && (
           <div className="w-full h-full flex flex-col lg:flex-row">
-            <div className="w-full lg:w-1/2 h-1/2 lg:h-full flex flex-col border-b lg:border-b-0 lg:border-r border-[#333]">
-              <div className="flex justify-between items-center p-2 bg-[#2d2d2d] border-b border-[#333]">
+            <div className="w-full lg:w-1/2 h-1/2 lg:h-full flex flex-col border-b lg:border-b-0 lg:border-r border-slate-800">
+              <div className="flex justify-between items-center p-2 bg-slate-800/50 border-b border-slate-800">
                 <div className="flex items-center gap-3">
-                  <span className="text-xs text-[#ccc] pl-2 font-bold">Input Code</span>
-                  <div className="flex items-center gap-1 bg-[#1e1e1e] rounded p-0.5 border border-[#444]">
+                  <span className="text-xs text-slate-300 pl-2 font-bold">Input Code</span>
+                  <div className="flex items-center gap-1 bg-slate-900 rounded p-0.5 border border-slate-700">
                     {!isTimerRunning ? (
-                      <button onClick={() => setIsTimerRunning(true)} className="p-1 hover:bg-[#333] rounded text-green-500" title="Start Timer">
+                      <button onClick={() => setIsTimerRunning(true)} className="p-1 hover:bg-slate-800 rounded text-green-500" title="Start Timer">
                         <Play size={10} fill="currentColor" />
                       </button>
                     ) : (
-                      <button onClick={() => setIsTimerRunning(false)} className="p-1 hover:bg-[#333] rounded text-red-500" title="Stop Timer">
+                      <button onClick={() => setIsTimerRunning(false)} className="p-1 hover:bg-slate-800 rounded text-red-500" title="Stop Timer">
                         <Square size={10} fill="currentColor" />
                       </button>
                     )}
-                    <span className={`text-[10px] font-mono px-1 min-w-[50px] text-center ${isTimerRunning ? 'text-white' : 'text-[#666]'}`}>
+                    <span className={`text-[10px] font-mono px-1 min-w-[50px] text-center ${isTimerRunning ? 'text-white' : 'text-slate-500'}`}>
                       {formatTime(timer)}
                     </span>
                   </div>
@@ -280,19 +261,21 @@ export const Visualizer: React.FC = () => {
               <CodeEditor
                 code={code}
                 setCode={setCode}
-                activeLine={currentStepIndex >= 0 ? steps[currentStepIndex]?.line : undefined}
+                language={codeLanguage}
+                filename={CODE_FILENAMES[codeLanguage] ?? 'script.js'}
+                activeLine={currentStepIndex >= 0 ? steps[currentStepIndex]?.line ?? undefined : undefined}
                 timerValue={formatTime(timer)}
               />
             </div>
-            <div className="w-full lg:w-1/2 h-1/2 lg:h-full bg-[#1e1e1e] p-4 pb-24 overflow-y-auto">
+            <div className="w-full lg:w-1/2 h-1/2 lg:h-full bg-slate-900 p-4 pb-24 overflow-y-auto">
               <div className="flex justify-between items-center mb-4">
-                <h3 className="text-xs font-bold text-[#858585] uppercase">Execution Steps</h3>
+                <h3 className="text-xs font-bold text-slate-400 uppercase">Execution Steps</h3>
                 {steps.length > 0 && (
                   <button
                     onClick={handleSaveAsDocument}
                     className={`px-3 py-1.5 rounded text-xs font-bold flex items-center gap-2 transition-all ${saveSuccess
                       ? 'bg-green-600 text-white'
-                      : 'bg-[#333] hover:bg-[#444] text-[#ccc]'
+                      : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
                       }`}
                   >
                     {saveSuccess ? <Check size={12} /> : <FileText size={12} />}
@@ -300,8 +283,13 @@ export const Visualizer: React.FC = () => {
                   </button>
                 )}
               </div>
+              {visualizeError && (
+                <div role="alert" className="mb-3 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-200">
+                  {visualizeError}
+                </div>
+              )}
               {steps.length === 0 ? (
-                <div className="flex flex-col items-center justify-center text-center mt-20 text-[#555]">
+                <div className="flex flex-col items-center justify-center text-center mt-20 text-slate-500">
                   <Cpu size={48} className="mb-4 opacity-20" />
                   <p className="text-sm">Run visualization to see step-by-step execution</p>
                 </div>
@@ -317,31 +305,31 @@ export const Visualizer: React.FC = () => {
                         )}
 
                         {/* Step number circle */}
-                        <div className="relative z-10 w-6 h-6 rounded-full bg-gradient-to-br from-cyber-purple to-purple-600 text-white flex items-center justify-center text-xs font-bold shrink-0 shadow-[0_0_15px_rgba(139,92,246,0.4)] group-hover:scale-110 transition-transform">
+                        <div className="relative z-10 w-6 h-6 rounded-full bg-gradient-to-br from-cyber-purple to-purple-600 text-white flex items-center justify-center text-xs font-bold shrink-0 group-hover:scale-110 transition-transform">
                           {step.step}
                         </div>
 
                         {/* Step content card */}
-                        <div className="flex-1 bg-[#252526] border border-[#333] rounded-lg p-4 hover:border-cyber-purple/50 transition-all duration-300 group-hover:shadow-[0_0_20px_rgba(139,92,246,0.15)] group-hover:-translate-y-0.5">
+                        <div className="flex-1 bg-slate-800/50 border border-slate-800 rounded-lg p-4 hover:border-cyber-purple/50 transition-all duration-300 group-hover:-translate-y-0.5">
                           {/* Line number badge */}
                           {(step as any).line && (
-                            <div className="inline-block px-2 py-1 bg-[#1e1e1e] border border-cyber-blue/30 rounded text-xs text-cyber-blue font-mono mb-2">
+                            <div className="inline-block px-2 py-1 bg-slate-900 border border-cyber-blue/30 rounded text-xs text-cyber-blue font-mono mb-2">
                               Line {(step as any).line}
                             </div>
                           )}
 
                           {/* Description */}
-                          <p className="text-[#d4d4d4] text-sm leading-relaxed mb-2">{step.description}</p>
+                          <p className="text-slate-300 text-sm leading-relaxed mb-2">{step.description}</p>
 
                           {/* Variables changed */}
                           {Object.keys(step.changedVariables).length > 0 && (
-                            <div className="bg-[#1e1e1e] border border-[#444] p-3 rounded text-xs font-mono mt-3">
-                              <div className="text-[#858585] uppercase text-[10px] font-bold mb-2">Variables</div>
+                            <div className="bg-slate-900 border border-slate-700 p-3 rounded text-xs font-mono mt-3">
+                              <div className="text-slate-400 uppercase text-[10px] font-bold mb-2">Variables</div>
                               <div className="space-y-1">
                                 {Object.entries(step.changedVariables).map(([key, value]) => (
                                   <div key={key} className="flex gap-2">
                                     <span className="text-[#4EC9B0]">{key}</span>
-                                    <span className="text-[#555]">=</span>
+                                    <span className="text-slate-500">=</span>
                                     <span className="text-[#CE9178]">{JSON.stringify(value)}</span>
                                   </div>
                                 ))}
@@ -363,14 +351,14 @@ export const Visualizer: React.FC = () => {
         {
           activeTab !== 'EXECUTION' && (
             <div className="w-full h-full flex flex-col lg:flex-row">
-              <div className="w-full lg:w-1/2 h-1/2 lg:h-full flex flex-col border-b lg:border-b-0 lg:border-r border-[#333]">
+              <div className="w-full lg:w-1/2 h-1/2 lg:h-full flex flex-col border-b lg:border-b-0 lg:border-r border-slate-800">
                 {/* Controls */}
-                <div className="p-4 bg-[#252526] border-b border-[#333] space-y-4">
+                <div className="p-4 bg-slate-800/50 border-b border-slate-800 space-y-4">
                   {activeTab === 'CONCEPT' && (
                     <input
                       value={concept}
                       onChange={(e) => setConcept(e.target.value)}
-                      className="w-full bg-[#1e1e1e] border border-[#333] p-2 rounded text-white text-xs"
+                      className="w-full bg-slate-900 border border-slate-800 p-2 rounded text-white text-xs"
                       placeholder="Enter concept (e.g. Database Indexing)"
                     />
                   )}
@@ -379,7 +367,7 @@ export const Visualizer: React.FC = () => {
                     <select
                       value={language}
                       onChange={(e) => setLanguage(e.target.value)}
-                      className="bg-[#1e1e1e] border border-[#333] p-2 rounded text-white text-xs flex-1 min-w-[100px]"
+                      className="bg-slate-900 border border-slate-800 p-2 rounded text-white text-xs flex-1 min-w-[100px]"
                     >
                       <option>English</option>
                       <option>Spanish</option>
@@ -394,7 +382,7 @@ export const Visualizer: React.FC = () => {
                       <select
                         value={difficulty}
                         onChange={(e) => setDifficulty(e.target.value as any)}
-                        className="bg-[#1e1e1e] border border-[#333] p-2 rounded text-white text-xs flex-1 min-w-[100px]"
+                        className="bg-slate-900 border border-slate-800 p-2 rounded text-white text-xs flex-1 min-w-[100px]"
                       >
                         <option>Beginner</option>
                         <option>Intermediate</option>
@@ -415,7 +403,7 @@ export const Visualizer: React.FC = () => {
                 {/* Editor for Story/Diagram input */}
                 {activeTab !== 'CONCEPT' && (
                   <div className="flex-1 min-h-0 flex flex-col">
-                    <div className="bg-[#2d2d2d] px-2 py-1 text-xs text-[#ccc]">Input Code</div>
+                    <div className="bg-slate-800/50 px-2 py-1 text-xs text-slate-300">Input Code</div>
                     <CodeEditor
                       code={activeTab === 'STORY' ? storyCode : apiCode}
                       setCode={activeTab === 'STORY' ? setStoryCode : setApiCode}
@@ -425,9 +413,9 @@ export const Visualizer: React.FC = () => {
               </div>
 
               {/* Output Panel */}
-              <div className="w-full lg:w-1/2 h-1/2 lg:h-full bg-[#1e1e1e] p-6 pb-24 overflow-y-auto border-t lg:border-t-0">
+              <div className="w-full lg:w-1/2 h-1/2 lg:h-full bg-slate-900 p-6 pb-24 overflow-y-auto border-t lg:border-t-0">
                 <div className="flex justify-between items-center mb-4">
-                  <h3 className="text-xs font-bold text-[#858585] uppercase flex items-center gap-2">
+                  <h3 className="text-xs font-bold text-slate-400 uppercase flex items-center gap-2">
                     <FileCode size={14} /> AI Output
                   </h3>
                   {outputContent && (
@@ -435,7 +423,7 @@ export const Visualizer: React.FC = () => {
                       onClick={handleSaveAsDocument}
                       className={`px-3 py-1.5 rounded text-xs font-bold flex items-center gap-2 transition-all ${saveSuccess
                         ? 'bg-green-600 text-white'
-                        : 'bg-[#333] hover:bg-[#444] text-[#ccc]'
+                        : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
                         }`}
                     >
                       {saveSuccess ? <Check size={12} /> : <FileText size={12} />}
@@ -444,11 +432,11 @@ export const Visualizer: React.FC = () => {
                   )}
                 </div>
                 {outputContent ? (
-                  <div className="prose prose-invert prose-sm font-mono whitespace-pre-wrap leading-relaxed text-[#d4d4d4]">
+                  <div className="prose prose-invert prose-sm font-mono whitespace-pre-wrap leading-relaxed text-slate-300">
                     {outputContent}
                   </div>
                 ) : (
-                  <div className="text-[#555] text-center mt-20">
+                  <div className="text-slate-500 text-center mt-20">
                     {activeTab === 'STORY' && "Paste code and click Generate to see the story."}
                     {activeTab === 'DIAGRAM' && "Paste API route and click Generate to see the flow."}
                     {activeTab === 'CONCEPT' && "Enter a concept to get a simplified explanation."}

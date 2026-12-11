@@ -1,81 +1,44 @@
 package com.syntaxarena.backend.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.syntaxarena.backend.model.QuestionRequest;
 import com.syntaxarena.backend.model.QuestionResponse;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.beans.factory.annotation.Value;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
-import java.util.HashMap;
 
 @Service
 public class QuestionService {
 
-    @Value("${NVIDIA_API_KEY}")
-    private String apiKey;
+    private static final Logger log = LoggerFactory.getLogger(QuestionService.class);
 
-    private final HttpClient httpClient = HttpClient.newBuilder()
-            .version(HttpClient.Version.HTTP_2)
-            .connectTimeout(Duration.ofSeconds(10))
-            .build();
+    private final AiChatClient aiChatClient;
 
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    public QuestionService(AiChatClient aiChatClient) {
+        this.aiChatClient = aiChatClient;
+    }
 
+    /**
+     * Generates a fresh coding problem. When the AI is unavailable or returns
+     * something unusable, a curated problem (with a runnable Java test harness)
+     * is returned instead.
+     */
     public QuestionResponse generateQuestion(QuestionRequest request) {
-        String prompt = createPrompt(request);
-
-        // NVIDIA (OpenAI-compatible) payload
         try {
-            Map<String, Object> payload = new HashMap<>();
-            payload.put("model", "nvidia/nemotron-3-nano-30b-a3b");
-            payload.put("temperature", 1);
-            payload.put("top_p", 1);
-            payload.put("max_tokens", 8192); // Reduced from 16k to be safe, or stick to 4k
-            payload.put("stream", false);
-
-            Map<String, Object> message = new HashMap<>();
-            message.put("role", "user");
-            message.put("content", prompt);
-            payload.put("messages", List.of(message));
-
-            // Extra body for reasoning if needed, though we just want the output
-            Map<String, Object> extra = new HashMap<>();
-            extra.put("enable_thinking", true);
-            payload.put("chat_template_kwargs", extra);
-
-            String requestBody = objectMapper.writeValueAsString(payload);
-
-            String url = "https://integrate.api.nvidia.com/v1/chat/completions";
-
-            HttpRequest httpRequest = HttpRequest.newBuilder()
-                    .uri(URI.create(url))
-                    .header("Content-Type", "application/json")
-                    .header("Authorization", "Bearer " + apiKey)
-                    .POST(HttpRequest.BodyPublishers.ofString(requestBody))
-                    .build();
-
-            HttpResponse<String> response = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString());
-
-            if (response.statusCode() == 200) {
-                return parseResponse(response.body());
-            } else {
-                System.out.println("API Error: " + response.body() + ". Utilizing fallback.");
-                return getFallbackQuestion(request.getDifficulty());
+            String content = aiChatClient.complete(createPrompt(request),
+                    new AiChatClient.Options(1.0, 1.0, 8192, true));
+            QuestionResponse parsed = parseQuestion(content);
+            if (parsed != null) {
+                return parsed;
             }
-
-        } catch (Exception e) {
-            System.out.println("Exception: " + e.getMessage() + ". Utilizing fallback.");
-            return getFallbackQuestion(request.getDifficulty());
+            log.warn("AI returned an unusable question; using fallback.");
+        } catch (AiServiceException e) {
+            log.warn("Question generation failed: {}. Using fallback.", e.getMessage());
         }
+        return getFallbackQuestion(request.getDifficulty());
     }
 
     private QuestionResponse getFallbackQuestion(String difficulty) {
@@ -153,47 +116,26 @@ public class QuestionService {
                 request.getTopic(), request.getDifficulty(), request.getLanguage(), uniqueId);
     }
 
-    // Helper for parsing JSON from Gemini which might not have test harness yet
-    // For now we will just pass null or empty string for dynamic ones
-    private QuestionResponse parseResponse(String jsonResponse) {
+    private QuestionResponse parseQuestion(String content) {
+        JsonNode questionNode;
         try {
-            JsonNode root = objectMapper.readTree(jsonResponse);
-            // OpenAI format: choices[0].message.content
-            String text = root.path("choices").get(0).path("message").path("content").asText();
-
-            // The text should be the JSON object we asked for
-            // Clean potentially markdown blocks like ```json
-            if (text.startsWith("```json")) {
-                text = text.substring(7);
-                if (text.endsWith("```")) {
-                    text = text.substring(0, text.length() - 3);
-                }
-            } else if (text.startsWith("```")) {
-                text = text.substring(3);
-                if (text.endsWith("```")) {
-                    text = text.substring(0, text.length() - 3);
-                }
-            }
-
-            JsonNode questionNode = objectMapper.readTree(text);
-
-            String title = questionNode.path("title").asText("Untitled");
-            String description = questionNode.path("description").asText("No description");
-            String starterCode = questionNode.path("starterCode").asText("");
-
-            List<String> examples = new ArrayList<>();
-            JsonNode examplesNode = questionNode.path("examples");
-            if (examplesNode.isArray()) {
-                for (JsonNode node : examplesNode) {
-                    examples.add(node.asText());
-                }
-            }
-
-            // Dynamic questions don't have harness yet, pass null/empty
-            return new QuestionResponse(title, description, examples, starterCode, "");
-
-        } catch (Exception e) {
-            return new QuestionResponse("Error Parsing", "Raw response: " + jsonResponse, List.of(), "", "");
+            questionNode = aiChatClient.readJson(content, '{');
+        } catch (AiServiceException e) {
+            return null;
         }
+
+        String title = questionNode.path("title").asText("").trim();
+        String description = questionNode.path("description").asText("").trim();
+        if (title.isEmpty() || description.isEmpty()) {
+            return null;
+        }
+
+        List<String> examples = new ArrayList<>();
+        for (JsonNode node : questionNode.path("examples")) {
+            examples.add(node.isValueNode() ? node.asText() : node.toString());
+        }
+
+        // AI-generated problems have no executable harness; they are judged by validation instead.
+        return new QuestionResponse(title, description, examples, questionNode.path("starterCode").asText(""), "");
     }
 }

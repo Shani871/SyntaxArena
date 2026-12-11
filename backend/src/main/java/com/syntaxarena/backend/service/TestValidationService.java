@@ -1,86 +1,33 @@
 package com.syntaxarena.backend.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.syntaxarena.backend.model.TestValidationRequest;
 import com.syntaxarena.backend.model.TestValidationResponse;
 import com.syntaxarena.backend.model.TestValidationResponse.TestResult;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
-import java.util.HashMap;
 
 @Service
 public class TestValidationService {
 
-    @Value("${NVIDIA_API_KEY}")
-    private String apiKey;
+    private final AiChatClient aiChatClient;
 
-    private final HttpClient httpClient = HttpClient.newBuilder()
-            .version(HttpClient.Version.HTTP_2)
-            .connectTimeout(Duration.ofSeconds(30))
-            .build();
-
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    public TestValidationService(AiChatClient aiChatClient) {
+        this.aiChatClient = aiChatClient;
+    }
 
     /**
-     * Validates a user's solution against the problem description.
-     * Uses NVIDIA API to analyze code correctness and generate test cases.
+     * Asks the AI judge to evaluate the solution against generated test cases.
+     *
+     * @throws AiServiceException when no trustworthy verdict could be produced;
+     *                            we never invent a pass/fail result.
      */
     public TestValidationResponse validateSolution(TestValidationRequest request) {
-        String prompt = createValidationPrompt(request);
-
-        try {
-            Map<String, Object> payload = new HashMap<>();
-            payload.put("model", "nvidia/nemotron-3-nano-30b-a3b");
-            payload.put("temperature", 0.3); // Lower temperature for more deterministic validation
-            payload.put("top_p", 0.9);
-            payload.put("max_tokens", 4096);
-            payload.put("stream", false);
-
-            Map<String, Object> message = new HashMap<>();
-            message.put("role", "user");
-            message.put("content", prompt);
-            payload.put("messages", List.of(message));
-
-            // Enable thinking for better analysis
-            Map<String, Object> extra = new HashMap<>();
-            extra.put("enable_thinking", true);
-            payload.put("chat_template_kwargs", extra);
-
-            String requestBody = objectMapper.writeValueAsString(payload);
-
-            String url = "https://integrate.api.nvidia.com/v1/chat/completions";
-
-            HttpRequest httpRequest = HttpRequest.newBuilder()
-                    .uri(URI.create(url))
-                    .header("Content-Type", "application/json")
-                    .header("Authorization", "Bearer " + apiKey)
-                    .POST(HttpRequest.BodyPublishers.ofString(requestBody))
-                    .build();
-
-            HttpResponse<String> response = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString());
-
-            if (response.statusCode() == 200) {
-                return parseValidationResponse(response.body());
-            } else {
-                System.out.println("API Error during validation: " + response.body());
-                return getFallbackValidation();
-            }
-
-        } catch (Exception e) {
-            System.out.println("Exception during validation: " + e.getMessage());
-            e.printStackTrace();
-            return getFallbackValidation();
-        }
+        String content = aiChatClient.complete(createValidationPrompt(request),
+                new AiChatClient.Options(0.3, 0.9, 4096, true));
+        return parseValidationResponse(content);
     }
 
     private String createValidationPrompt(TestValidationRequest request) {
@@ -118,68 +65,26 @@ public class TestValidationService {
                 request.getCode());
     }
 
-    private TestValidationResponse parseValidationResponse(String jsonResponse) {
-        try {
-            JsonNode root = objectMapper.readTree(jsonResponse);
-            String text = root.path("choices").get(0).path("message").path("content").asText();
+    private TestValidationResponse parseValidationResponse(String content) {
+        JsonNode validationNode = aiChatClient.readJson(content, '{');
 
-            // Clean markdown formatting if present
-            text = cleanJsonResponse(text);
-
-            JsonNode validationNode = objectMapper.readTree(text);
-
-            boolean allPassed = validationNode.path("allPassed").asBoolean(false);
-            int passedCount = validationNode.path("passedCount").asInt(0);
-            int totalCount = validationNode.path("totalCount").asInt(5);
-            String feedback = validationNode.path("feedback").asText("No feedback provided");
-
-            List<TestResult> results = new ArrayList<>();
-            JsonNode resultsNode = validationNode.path("results");
-            if (resultsNode.isArray()) {
-                for (JsonNode node : resultsNode) {
-                    TestResult result = new TestResult(
-                            node.path("testNumber").asInt(results.size() + 1),
-                            node.path("input").asText(""),
-                            node.path("expected").asText(""),
-                            node.path("actual").asText(""),
-                            node.path("passed").asBoolean(false));
-                    results.add(result);
-                }
-            }
-
-            return new TestValidationResponse(allPassed, passedCount, totalCount, results, feedback);
-
-        } catch (Exception e) {
-            System.out.println("Error parsing validation response: " + e.getMessage());
-            return getFallbackValidation();
+        List<TestResult> results = new ArrayList<>();
+        for (JsonNode node : validationNode.path("results")) {
+            results.add(new TestResult(
+                    node.path("testNumber").asInt(results.size() + 1),
+                    node.path("input").asText(""),
+                    node.path("expected").asText(""),
+                    node.path("actual").asText(""),
+                    node.path("passed").asBoolean(false)));
         }
-    }
-
-    private String cleanJsonResponse(String text) {
-        // Remove markdown code blocks
-        if (text.startsWith("```json")) {
-            text = text.substring(7);
-        } else if (text.startsWith("```")) {
-            text = text.substring(3);
+        if (results.isEmpty()) {
+            throw new AiServiceException("The judge did not return any test results. Please try again.");
         }
-        if (text.endsWith("```")) {
-            text = text.substring(0, text.length() - 3);
-        }
-        return text.trim();
-    }
 
-    private TestValidationResponse getFallbackValidation() {
-        // Return a default response when API fails
-        List<TestResult> fallbackResults = new ArrayList<>();
-        fallbackResults.add(new TestResult(1, "Basic input", "Expected output", "Unable to verify", false));
-        fallbackResults.add(new TestResult(2, "Edge case", "Expected output", "Unable to verify", false));
-        fallbackResults.add(new TestResult(3, "Large input", "Expected output", "Unable to verify", false));
-
-        return new TestValidationResponse(
-                false,
-                0,
-                3,
-                fallbackResults,
-                "Unable to validate solution at this time. Please try again.");
+        // Derive the totals from the individual results so the summary can never contradict them.
+        int passedCount = (int) results.stream().filter(TestResult::isPassed).count();
+        int totalCount = results.size();
+        String feedback = validationNode.path("feedback").asText("No feedback provided.");
+        return new TestValidationResponse(passedCount == totalCount, passedCount, totalCount, results, feedback);
     }
 }

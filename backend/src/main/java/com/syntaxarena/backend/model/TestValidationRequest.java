@@ -1,9 +1,18 @@
 package com.syntaxarena.backend.model;
 
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+
 public class TestValidationRequest {
+    @NotBlank(message = "code is required")
+    @Size(max = 50000)
     private String code;
+    @Size(max = 20)
     private String language;
+    @NotBlank(message = "problemDescription is required")
+    @Size(max = 20000)
     private String problemDescription;
+    @Size(max = 5000)
     private String expectedBehavior;
 
     public TestValidationRequest() {

@@ -1,77 +1,39 @@
 package com.syntaxarena.backend.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.syntaxarena.backend.model.AptitudeQuestion;
 import com.syntaxarena.backend.model.AptitudeRequest;
 import com.syntaxarena.backend.model.AptitudeResponse;
-import com.syntaxarena.backend.model.AptitudeQuestion;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.beans.factory.annotation.Value;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
-import java.util.HashMap;
 
 @Service
 public class AptitudeService {
 
-    @Value("${NVIDIA_API_KEY}")
-    private String apiKey;
+    private static final Logger log = LoggerFactory.getLogger(AptitudeService.class);
 
-    private final HttpClient httpClient = HttpClient.newBuilder()
-            .version(HttpClient.Version.HTTP_2)
-            .connectTimeout(Duration.ofSeconds(30))
-            .build();
+    private final AiChatClient aiChatClient;
 
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    public AptitudeService(AiChatClient aiChatClient) {
+        this.aiChatClient = aiChatClient;
+    }
 
     public AptitudeResponse generateQuestions(AptitudeRequest request) {
-        String prompt = createPrompt(request);
-
         try {
-            // NVIDIA API endpoint (OpenAI-compatible)
-            String url = "https://integrate.api.nvidia.com/v1/chat/completions";
-
-            Map<String, Object> payload = new HashMap<>();
-            payload.put("model", "nvidia/nemotron-3-nano-30b-a3b");
-            payload.put("temperature", 0.9);
-            payload.put("top_p", 1);
-            payload.put("max_tokens", 4096);
-            payload.put("stream", false);
-
-            Map<String, Object> message = new HashMap<>();
-            message.put("role", "user");
-            message.put("content", prompt);
-            payload.put("messages", List.of(message));
-
-            String requestBody = objectMapper.writeValueAsString(payload);
-
-            HttpRequest httpRequest = HttpRequest.newBuilder()
-                    .uri(URI.create(url))
-                    .header("Content-Type", "application/json")
-                    .header("Authorization", "Bearer " + apiKey)
-                    .POST(HttpRequest.BodyPublishers.ofString(requestBody))
-                    .build();
-
-            HttpResponse<String> response = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString());
-
-            if (response.statusCode() == 200) {
-                return parseResponse(response.body());
-            } else {
-                System.out.println("NVIDIA API Error: " + response.body() + ". Utilizing fallback.");
-                return getFallbackQuestions(request.getTopic(), request.getDifficulty());
+            String content = aiChatClient.complete(createPrompt(request), AiChatClient.Options.of(0.9, 4096));
+            List<AptitudeQuestion> questions = parseQuestions(content);
+            if (!questions.isEmpty()) {
+                return new AptitudeResponse(questions);
             }
-
-        } catch (Exception e) {
-            System.out.println("Exception: " + e.getMessage() + ". Utilizing fallback.");
-            return getFallbackQuestions(request.getTopic(), request.getDifficulty());
+            log.warn("AI returned no usable aptitude questions; using fallback set.");
+        } catch (AiServiceException e) {
+            log.warn("Aptitude generation failed: {}. Using fallback set.", e.getMessage());
         }
+        return getFallbackQuestions(request.getTopic(), request.getDifficulty());
     }
 
     private String createPrompt(AptitudeRequest request) {
@@ -126,59 +88,33 @@ public class AptitudeService {
                 request.getDifficulty());
     }
 
-    private AptitudeResponse parseResponse(String jsonResponse) {
+    private List<AptitudeQuestion> parseQuestions(String content) {
+        List<AptitudeQuestion> questions = new ArrayList<>();
+        JsonNode questionsArray;
         try {
-            JsonNode root = objectMapper.readTree(jsonResponse);
-
-            // OpenAI-compatible response structure: choices[0].message.content
-            String text = root.path("choices").get(0)
-                    .path("message").path("content").asText();
-
-            // Clean markdown if present
-            if (text.startsWith("```json")) {
-                text = text.substring(7);
-                if (text.endsWith("```")) {
-                    text = text.substring(0, text.length() - 3);
-                }
-            } else if (text.startsWith("```")) {
-                text = text.substring(3);
-                if (text.endsWith("```")) {
-                    text = text.substring(0, text.length() - 3);
-                }
-            }
-
-            text = text.trim();
-
-            JsonNode questionsArray = objectMapper.readTree(text);
-            List<AptitudeQuestion> questions = new ArrayList<>();
-
-            int id = 1;
-            for (JsonNode qNode : questionsArray) {
-                String questionText = qNode.path("text").asText();
-                int correctAnswer = qNode.path("correctAnswer").asInt();
-                String explanation = qNode.path("explanation").asText("");
-                String difficulty = qNode.path("difficulty").asText("medium");
-                String skillTested = qNode.path("skillTested").asText("");
-
-                List<String> options = new ArrayList<>();
-                JsonNode optionsNode = qNode.path("options");
-                if (optionsNode.isArray()) {
-                    for (JsonNode opt : optionsNode) {
-                        options.add(opt.asText());
-                    }
-                }
-
-                questions.add(new AptitudeQuestion(id++, questionText, options, correctAnswer,
-                        explanation, difficulty, skillTested));
-            }
-
-            return new AptitudeResponse(questions);
-
-        } catch (Exception e) {
-            System.out.println("Parse error: " + e.getMessage());
-            e.printStackTrace();
-            return new AptitudeResponse(new ArrayList<>());
+            questionsArray = aiChatClient.readJson(content, '[');
+        } catch (AiServiceException e) {
+            return questions;
         }
+
+        int id = 1;
+        for (JsonNode qNode : questionsArray) {
+            List<String> options = new ArrayList<>();
+            for (JsonNode opt : qNode.path("options")) {
+                options.add(opt.asText());
+            }
+            int correctAnswer = qNode.path("correctAnswer").asInt(-1);
+            String text = qNode.path("text").asText("").trim();
+            // Skip malformed questions instead of showing broken ones to the user.
+            if (text.isEmpty() || options.size() < 2 || correctAnswer < 0 || correctAnswer >= options.size()) {
+                continue;
+            }
+            questions.add(new AptitudeQuestion(id++, text, options, correctAnswer,
+                    qNode.path("explanation").asText(""),
+                    qNode.path("difficulty").asText("medium"),
+                    qNode.path("skillTested").asText("")));
+        }
+        return questions;
     }
 
     private AptitudeResponse getFallbackQuestions(String category, String difficulty) {

@@ -1,8 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Send, Sparkles, X, Loader2, Bot, FileText } from 'lucide-react';
-import { chatWithDocument } from '../services/geminiService';
+import { apiService, getErrorMessage } from '../services/apiService';
 import { ChatMessage } from '../types';
-import { useAuth } from './AuthContext';
 
 interface DocChatProps {
     documentContent: string;
@@ -11,7 +10,6 @@ interface DocChatProps {
 }
 
 export const DocChat: React.FC<DocChatProps> = ({ documentContent, onClose, onCreateDocument }) => {
-    const { user } = useAuth();
     const [messages, setMessages] = useState<ChatMessage[]>([
         { role: 'model', text: 'Hello! I can help you with this document or create new ones. Try saying "Create a document about [topic]"' }
     ]);
@@ -32,54 +30,35 @@ export const DocChat: React.FC<DocChatProps> = ({ documentContent, onClose, onCr
         setIsLoading(true);
 
         try {
-            const token = await user?.getIdToken();
-            const response = await fetch('/api/doc-chat', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': token ? `Bearer ${token}` : '',
-                },
-                body: JSON.stringify({
-                    documentContent,
-                    message: input,
-                    history: messages,
-                }),
-            });
+            const data = await apiService.chatWithDocument(messages, documentContent, userMsg.text);
 
-            if (!response.ok) {
-                throw new Error(`Backend error: ${response.status}`);
-            }
-
-            const data = await response.json();
-
-            // Check if this is a document creation response
-            if (data.action === 'CREATE_DOC' && onCreateDocument) {
-                onCreateDocument(data.title, data.category, data.content);
+            // Document-creation requests return the generated document.
+            if (data.action === 'CREATE_DOC' && onCreateDocument && data.title && data.content) {
+                onCreateDocument(data.title, data.category || 'Uncategorized', data.content);
                 setMessages(prev => [...prev, {
                     role: 'model',
-                    text: `✅ Document "${data.title}" has been created and added to your documentation!\n\nCategory: ${data.category}`
+                    text: `Document "${data.title}" has been created and added to your documentation.\n\nCategory: ${data.category}`
                 }]);
             } else {
-                setMessages(prev => [...prev, { role: 'model', text: data.response || "I could not generate a response." }]);
+                setMessages(prev => [...prev, { role: 'model', text: data.response || 'I could not generate a response.' }]);
             }
-        } catch (error: any) {
-            console.error("DocChat error", error);
-            setMessages(prev => [...prev, { role: 'model', text: `Error: ${error.message}` }]);
+        } catch (error) {
+            setMessages(prev => [...prev, { role: 'model', text: getErrorMessage(error) }]);
         }
 
         setIsLoading(false);
     };
 
     return (
-        <div className="flex flex-col h-full bg-[#1e1e1e] border-l border-[#333]">
+        <div className="flex flex-col h-full bg-slate-900 border-l border-slate-800">
             {/* Header */}
-            <div className="h-10 flex items-center justify-between px-4 border-b border-[#333] bg-[#252526]">
+            <div className="h-10 flex items-center justify-between px-4 border-b border-slate-800 bg-slate-800/50">
                 <div className="flex items-center gap-2 text-cyber-blue font-bold text-xs uppercase tracking-wider">
                     <Bot size={14} /> Doc Assistant
                 </div>
                 <button
                     onClick={onClose}
-                    className="p-1 hover:bg-[#333] rounded text-[#858585] hover:text-white transition-colors"
+                    className="p-1 hover:bg-slate-800 rounded text-slate-400 hover:text-white transition-colors"
                 >
                     <X size={14} />
                 </button>
@@ -92,7 +71,7 @@ export const DocChat: React.FC<DocChatProps> = ({ documentContent, onClose, onCr
                         <div
                             className={`max-w-[90%] px-3 py-2 rounded-lg text-xs leading-relaxed ${msg.role === 'user'
                                 ? 'bg-cyber-blue/20 text-white'
-                                : 'bg-[#2d2d2d] text-[#d4d4d4]'
+                                : 'bg-slate-800/50 text-slate-300'
                                 }`}
                         >
                             {msg.text}
@@ -100,7 +79,7 @@ export const DocChat: React.FC<DocChatProps> = ({ documentContent, onClose, onCr
                     </div>
                 ))}
                 {isLoading && (
-                    <div className="flex items-center gap-2 text-xs text-[#666] animate-pulse">
+                    <div className="flex items-center gap-2 text-xs text-slate-500 animate-pulse">
                         <Loader2 size={12} className="animate-spin" /> Thinking...
                     </div>
                 )}
@@ -108,7 +87,7 @@ export const DocChat: React.FC<DocChatProps> = ({ documentContent, onClose, onCr
             </div>
 
             {/* Input Area */}
-            <div className="p-3 border-t border-[#333] bg-[#252526]">
+            <div className="p-3 border-t border-slate-800 bg-slate-800/50">
                 <div className="flex gap-2">
                     <input
                         type="text"
@@ -116,7 +95,7 @@ export const DocChat: React.FC<DocChatProps> = ({ documentContent, onClose, onCr
                         onChange={(e) => setInput(e.target.value)}
                         onKeyDown={(e) => e.key === 'Enter' && handleSendMessage()}
                         placeholder="Ask or say 'Create a doc about...'"
-                        className="flex-1 bg-[#1e1e1e] border border-[#333] rounded px-3 py-1.5 text-white text-xs focus:border-cyber-blue outline-none"
+                        className="flex-1 bg-slate-900 border border-slate-800 rounded px-3 py-1.5 text-white text-xs focus:border-cyber-blue outline-none"
                     />
                     <button
                         onClick={handleSendMessage}
